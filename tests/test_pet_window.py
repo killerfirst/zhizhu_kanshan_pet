@@ -1,0 +1,553 @@
+"""Public Qt behavior of the GIF desktop pet."""
+
+import shutil
+
+import pytest
+from kanshan_pet.ui.animation_catalog import load_catalog
+from kanshan_pet.ui.animation_player import AnimationPlayer
+from kanshan_pet.ui.dialogue_bubble import DialogueBubble
+from kanshan_pet.ui.pet_window import PetWindow
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QMouseEvent
+from PySide6.QtTest import QSignalSpy, QTest
+from PySide6.QtWidgets import QApplication, QMenu
+
+
+@pytest.fixture
+def window(qt_app):
+    pet = PetWindow()
+    pet.show()
+    qt_app.processEvents()
+    yield pet
+    pet.close()
+    qt_app.processEvents()
+
+
+def test_window_shows_idle_gif_with_transparent_hit_region(window):
+    assert window.size().width() == 128
+    assert window.size().height() == 128
+    assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
+    assert window.windowFlags() & Qt.WindowType.Tool
+    assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert window.testAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
+    assert window.isVisible()
+    player = window.findChild(AnimationPlayer)
+    assert player is not None
+    assert player.active_name == "idle"
+    assert window.mask().contains(QPoint(64, 64))
+    assert not window.mask().contains(QPoint(0, 0))
+    image = window.grab().toImage()
+    assert image.pixelColor(64, 64).alpha() > 0
+    assert image.pixelColor(0, 0).alpha() == 0
+
+
+def test_context_menu_exposes_exit(window, qt_app):
+    assert "右键" in window.toolTip()
+    QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
+    qt_app.processEvents()
+    menus = window.findChildren(QMenu)
+    assert len(menus) == 1
+    assert menus[0].isVisible()
+    exit_action = next(action for action in menus[0].actions() if action.text() == "退出")
+    exit_action.trigger()
+    qt_app.processEvents()
+    assert not window.isVisible()
+
+
+def test_click_feedback_returns_to_idle(window, qt_app):
+    player = window.findChild(AnimationPlayer)
+    finished = QSignalSpy(player.finished)
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+    qt_app.processEvents()
+    assert player.active_name == "clicked"
+    assert finished.wait(2000)
+    qt_app.processEvents()
+    assert player.active_name == "idle"
+
+
+def test_repeated_clicks_reuse_movie_objects(window, qt_app):
+    player = window.findChild(AnimationPlayer)
+    for _ in range(3):
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+    qt_app.processEvents()
+    assert player.active_name == "clicked"
+    assert len(player._movies) == 2
+    assert QSignalSpy(player.finished).wait(2000)
+    assert player.active_name == "idle"
+
+
+def test_non_character_or_right_click_does_not_trigger_feedback(window, qt_app):
+    player = window.findChild(AnimationPlayer)
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
+    qt_app.processEvents()
+    assert player.active_name == "idle"
+    QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
+    qt_app.processEvents()
+    assert player.active_name == "idle"
+
+
+def send_mouse(window, kind, local, global_pos, button, buttons):
+    event = QMouseEvent(kind, QPointF(local), QPointF(global_pos), button, buttons, Qt.NoModifier)
+    QApplication.sendEvent(window, event)
+
+
+@pytest.mark.parametrize("distance", [48, 49])
+def test_drag_release_snaps_only_inside_threshold(window, monkeypatch, distance):
+    screen = QGuiApplication.primaryScreen()
+    area = screen.availableGeometry()
+    monkeypatch.setattr(QGuiApplication, "screenAt", lambda _: screen)
+    window.move(area.left() + 200, area.top() + 200)
+    center = QPoint(64, 64)
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        window.pos() + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    target = QPoint(area.left() + distance, area.top() + 200)
+    pointer = target + center
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center,
+        pointer,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    assert window.pos() == target
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        pointer,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert window.pos().x() == area.left() + (0 if distance == 48 else 49)
+    assert window.findChild(AnimationPlayer).active_name == "idle"
+
+
+def test_release_without_screen_keeps_drag_position(window, monkeypatch):
+    screen = QGuiApplication.primaryScreen()
+    area = screen.availableGeometry()
+    monkeypatch.setattr(QGuiApplication, "screenAt", lambda _: screen)
+    window.move(area.left() + 200, area.top() + 200)
+    center = QPoint(64, 64)
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        window.pos() + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    target = QPoint(area.left() + 16, area.top() + 200)
+    pointer = target + center
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center,
+        pointer,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    monkeypatch.setattr(QGuiApplication, "screenAt", lambda _: None)
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        pointer,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert window.pos() == target
+
+
+def test_click_and_drag_use_one_owned_bubble_and_keep_gifs(window, qt_app, monkeypatch):
+    from kanshan_pet.ui import pet_window
+
+    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: event)
+    bubble = window.findChild(DialogueBubble)
+    assert bubble is not None
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+    assert window.findChild(AnimationPlayer).active_name == "clicked"
+    assert bubble.isVisible()
+    center = QPoint(64, 64)
+    origin = window.pos()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    pointer = origin + center + QPoint(-40, 0)
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center,
+        pointer,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    assert window.findChild(AnimationPlayer).active_name == "dragging"
+    assert bubble.isVisible()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        pointer,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert window.findChild(AnimationPlayer).active_name == "idle"
+    assert window.findChildren(DialogueBubble) == [bubble]
+    assert bubble.isVisible()
+
+
+def test_answer_is_not_replaced_by_local_dialogue(window, monkeypatch):
+    from kanshan_pet.ui import pet_window
+
+    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: "local")
+    window.show_message("  ")
+    bubble = window.findChild(DialogueBubble)
+    assert not bubble.isVisible()
+    window.show_message("answer", kind="answer")
+    assert bubble.message_kind == "answer"
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+    assert bubble.message_kind == "answer"
+    assert bubble._pages == ("answer",)
+    window.close()
+    assert not bubble.isVisible()
+    assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+
+
+def test_invalid_interactions_never_start_dialogue(window, monkeypatch):
+    from kanshan_pet.ui import pet_window
+
+    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: "unexpected")
+    bubble = window.findChild(DialogueBubble)
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
+    QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
+    assert not bubble.isVisible()
+    center = QPoint(64, 64)
+    origin = window.pos()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    QApplication.sendEvent(window, QEvent(QEvent.Type.UngrabMouse))
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert not bubble.isVisible()
+
+
+def test_visible_bubble_follows_pet_without_covering_it(window, qt_app):
+    window.show_message("跟随测试", kind="answer")
+    bubble = window.findChild(DialogueBubble)
+    screen = QGuiApplication.primaryScreen()
+    area = screen.availableGeometry()
+    window.move(area.left() + 240, area.top() + 300)
+    qt_app.processEvents()
+    assert area.contains(bubble.geometry())
+    assert not bubble.geometry().intersects(window.geometry())
+    first = bubble.pos()
+    window.move(area.left() + 320, area.top() + 300)
+    qt_app.processEvents()
+    assert bubble.pos() != first
+
+
+def test_under_threshold_is_click(window):
+    threshold = QApplication.startDragDistance()
+    origin = window.pos()
+    center = QPoint(64, 64)
+    player = window.findChild(AnimationPlayer)
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    short = QPoint(threshold - 1, 0)
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center + short,
+        origin + center + short,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    assert window.pos() == origin
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center + short,
+        origin + center + short,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert player.active_name == "clicked"
+
+
+def test_threshold_move_drags_without_click(window, qt_app):
+    threshold = QApplication.startDragDistance()
+    origin = window.pos()
+    center = QPoint(64, 64)
+    player = window.findChild(AnimationPlayer)
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    far = QPoint(-threshold, 0)
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center + far,
+        origin + center + far,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    qt_app.processEvents()
+    assert window.pos() != origin
+    assert player.active_name == "dragging"
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        window.pos() + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert player.active_name == "idle"
+
+
+def test_drag_clamps_to_available_geometry_even_with_negative_coordinates():
+    from kanshan_pet.ui.pet_window import _clamp_to_available
+
+    available = QRect(-1200, -100, 1000, 800)
+    size = QSize(128, 128)
+    assert _clamp_to_available(QPoint(-2000, -500), available, size) == QPoint(-1200, -100)
+    assert _clamp_to_available(QPoint(100, 1000), available, size) == QPoint(-328, 572)
+
+
+@pytest.mark.parametrize("window_screen_available", [True, False])
+def test_drag_uses_screen_fallback(window, monkeypatch, window_screen_available):
+    screen = window.screen()
+    assert screen is not None
+    monkeypatch.setattr(QGuiApplication, "screenAt", lambda _: None)
+    if not window_screen_available:
+        monkeypatch.setattr(window, "screen", lambda: None)
+        screen = QGuiApplication.primaryScreen()
+        assert screen is not None
+    center = QPoint(64, 64)
+    origin = window.pos()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    pointer = QPoint(-2000, -2000)
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center,
+        pointer,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    assert window.pos() == screen.availableGeometry().topLeft()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        pointer,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+
+
+def test_interrupted_press_drops_late_release(window):
+    player = window.findChild(AnimationPlayer)
+    center = QPoint(64, 64)
+    origin = window.pos()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    QApplication.sendEvent(window, QEvent(QEvent.Type.UngrabMouse))
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert player.active_name == "idle"
+    assert not window.findChildren(QTimer)[0].isActive()
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=center)
+    assert player.active_name == "clicked"
+
+
+def test_window_deactivation_during_drag_restores_idle(window):
+    player = window.findChild(AnimationPlayer)
+    center = QPoint(64, 64)
+    origin = window.pos()
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonPress,
+        center,
+        origin + center,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+    )
+    pointer = origin + center + QPoint(-QApplication.startDragDistance(), 0)
+    send_mouse(
+        window,
+        QEvent.Type.MouseMove,
+        center,
+        pointer,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+    )
+    assert player.active_name == "dragging"
+    QApplication.sendEvent(window, QEvent(QEvent.Type.WindowDeactivate))
+    assert player.active_name == "idle"
+    send_mouse(
+        window,
+        QEvent.Type.MouseButtonRelease,
+        center,
+        pointer,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+    )
+    assert player.active_name == "idle"
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=center)
+    assert player.active_name == "clicked"
+
+
+def test_click_uses_registered_variant_without_changing_window_code(qt_app, monkeypatch, tmp_path):
+    from kanshan_pet.ui import pet_window
+    from tests.test_pet_animations import configured_pack
+
+    variant = {
+        "file": "clicked_alt.gif",
+        "repeat": False,
+        "source_box": [15, 103, 274, 414],
+        "max_duration_ms": 1600,
+    }
+    manifest = configured_pack(tmp_path, variants={"clicked": [variant]})
+    shutil.copyfile(
+        manifest.parent / "animations/clicked.gif", manifest.parent / "animations/clicked_alt.gif"
+    )
+    monkeypatch.setattr(pet_window, "load_catalog", lambda: load_catalog(manifest))
+    pet = PetWindow()
+    pet.show()
+    qt_app.processEvents()
+    player = pet.findChild(AnimationPlayer)
+    try:
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+        assert player.active_movie.fileName().endswith("clicked.gif")
+        assert QSignalSpy(player.finished).wait(2000)
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+        assert player.active_movie.fileName().endswith("clicked_alt.gif")
+    finally:
+        pet.close()
+
+
+def test_configured_idle_action_runs_and_returns_to_idle(qt_app, monkeypatch, tmp_path):
+    from kanshan_pet.ui import pet_window
+    from tests.test_pet_animations import configured_pack
+
+    action = {
+        "file": "clicked.gif",
+        "repeat": False,
+        "source_box": [15, 103, 274, 414],
+        "max_duration_ms": 1600,
+    }
+    manifest = configured_pack(tmp_path, idle_actions=[action], interval=30)
+    monkeypatch.setattr(pet_window, "load_catalog", lambda: load_catalog(manifest))
+    pet = PetWindow()
+    pet.show()
+    player = pet.findChild(AnimationPlayer)
+    try:
+        finished = QSignalSpy(player.finished)
+        assert finished.wait(2000)
+        assert finished.at(0)[0] == "idle_action"
+        assert player.active_name == "idle"
+    finally:
+        pet.close()
+
+
+def test_missing_character_pack_keeps_placeholder_interactive(qt_app, monkeypatch):
+    from kanshan_pet.ui import pet_window
+
+    def unavailable():
+        raise ValueError("missing manifest")
+
+    monkeypatch.setattr(pet_window, "load_catalog", unavailable)
+    pet = PetWindow()
+    pet.show()
+    qt_app.processEvents()
+    try:
+        idle = pet.grab().toImage().pixelColor(64, 64)
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+        qt_app.processEvents()
+        assert pet.grab().toImage().pixelColor(64, 64) != idle
+    finally:
+        pet.close()
+
+
+def test_asset_deleted_after_catalog_load_falls_back_cleanly(qt_app, monkeypatch, tmp_path):
+    from kanshan_pet.ui import pet_window
+    from tests.test_pet_animations import configured_pack
+
+    manifest = configured_pack(tmp_path)
+    catalog = load_catalog(manifest)
+    (manifest.parent / "animations/idle.gif").unlink()
+    monkeypatch.setattr(pet_window, "load_catalog", lambda: catalog)
+    pet = PetWindow()
+    pet.show()
+    qt_app.processEvents()
+    try:
+        assert pet.grab().toImage().pixelColor(64, 64).alpha() > 0
+        assert pet.findChild(AnimationPlayer).active_name is None
+    finally:
+        pet.close()
+
+
+def test_close_stops_gif_and_all_window_timers(window, qt_app):
+    player = window.findChild(AnimationPlayer)
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+    assert player.is_playing
+    window.close()
+    qt_app.processEvents()
+    assert not player.is_playing
+    assert not any(timer.isActive() for timer in window.findChildren(QTimer))

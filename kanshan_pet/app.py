@@ -1,20 +1,18 @@
-"""Minimal PySide6 desktop entry point."""
+"""PySide6 desktop entry point."""
 
 from __future__ import annotations
 
 import sys
 from collections.abc import Sequence
 
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication
+
+from kanshan_pet.ui.pet_window import PetWindow
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Start the placeholder desktop window and run the Qt event loop."""
+    """Start one desktop pet window and run the Qt event loop."""
     application = QApplication(list(argv) if argv is not None else sys.argv)
-    window = QWidget()
-    window.setWindowTitle("看山截图桌宠")
-    window.setMinimumSize(320, 180)
-    label = QLabel("看山截图桌宠工程骨架已就绪", parent=window)
-    label.setGeometry(16, 16, 288, 32)
+    window = PetWindow()
     window.show()
     return application.exec()

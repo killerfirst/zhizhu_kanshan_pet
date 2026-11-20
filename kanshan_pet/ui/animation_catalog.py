@@ -1,0 +1,119 @@
+"""Small, validated catalog for the Kanshan GIF character pack."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from PySide6.QtCore import QRect
+from PySide6.QtGui import QImageReader
+
+DEFAULT_MANIFEST = Path(__file__).parents[1] / "assets/characters/kanshan/manifest.json"
+
+
+@dataclass(frozen=True)
+class AnimationSpec:
+    path: Path
+    repeat: bool
+    source_box: QRect
+    max_duration_ms: int
+
+
+@dataclass(frozen=True)
+class CharacterCatalog:
+    display_size: int
+    animations: dict[str, AnimationSpec]
+    variants: dict[str, tuple[AnimationSpec, ...]]
+    idle_actions: tuple[AnimationSpec, ...]
+    idle_action_interval_ms: int
+
+
+def _animation_spec(raw: dict, animations_dir: Path) -> AnimationSpec:
+    if not isinstance(raw, dict):
+        raise ValueError("invalid animation entry")
+    filename = raw.get("file")
+    if (
+        not isinstance(filename, str)
+        or Path(filename).name != filename
+        or not filename.endswith(".gif")
+    ):
+        raise ValueError("invalid animation path")
+    path = animations_dir / filename
+    if not path.is_file():
+        raise ValueError(f"missing animation file: {filename}")
+    reader = QImageReader(str(path))
+    if not reader.canRead() or reader.imageCount() < 1:
+        raise ValueError(f"invalid animation file: {filename}")
+    box = raw.get("source_box")
+    if not isinstance(box, list) or len(box) != 4 or any(type(v) is not int for v in box):
+        raise ValueError(f"invalid source box: {filename}")
+    x, y, width, height = box
+    size = reader.size()
+    if (
+        x < 0
+        or y < 0
+        or width <= 0
+        or height <= 0
+        or x + width > size.width()
+        or y + height > size.height()
+    ):
+        raise ValueError(f"source box outside canvas: {filename}")
+    repeat = raw.get("repeat")
+    if type(repeat) is not bool:
+        raise ValueError(f"invalid repeat policy: {filename}")
+    max_duration_ms = raw.get("max_duration_ms", 0)
+    if (
+        type(max_duration_ms) is not int
+        or max_duration_ms < 0
+        or (not repeat and max_duration_ms == 0)
+    ):
+        raise ValueError(f"invalid duration limit: {filename}")
+    return AnimationSpec(path, repeat, QRect(x, y, width, height), max_duration_ms)
+
+
+def load_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
+    """Load only GIFs inside this character pack; raise on invalid configuration."""
+    try:
+        raw = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"invalid character manifest: {manifest}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("invalid character manifest structure")
+    if raw.get("schema_version") != 1:
+        raise ValueError("unsupported character manifest version")
+    display_size = raw.get("display_size")
+    if type(display_size) is not int or not 32 <= display_size <= 512:
+        raise ValueError("invalid display size")
+    animations_dir = manifest.parent / "animations"
+    entries = raw.get("animations")
+    if not isinstance(entries, dict) or set(entries) != {"idle", "clicked", "dragging"}:
+        raise ValueError("idle, clicked and dragging animations are required")
+    animations = {name: _animation_spec(spec, animations_dir) for name, spec in entries.items()}
+    if (
+        animations["clicked"].repeat
+        or not animations["idle"].repeat
+        or not animations["dragging"].repeat
+    ):
+        raise ValueError("invalid action repeat policy")
+    raw_variants = raw.get("variants", {})
+    if not isinstance(raw_variants, dict) or any(
+        key not in animations or not isinstance(value, list) for key, value in raw_variants.items()
+    ):
+        raise ValueError("invalid animation variants")
+    variants = {
+        key: tuple(_animation_spec(item, animations_dir) for item in values)
+        for key, values in raw_variants.items()
+    }
+    if any(
+        spec.repeat != animations[key].repeat for key, specs in variants.items() for spec in specs
+    ):
+        raise ValueError("variant repeat policy differs from its state")
+    interval = raw.get("idle_action_interval_ms", 0)
+    actions = raw.get("idle_actions", [])
+    if type(interval) is not int or interval < 0 or not isinstance(actions, list):
+        raise ValueError("invalid idle action schedule")
+    idle_actions = tuple(_animation_spec(item, animations_dir) for item in actions)
+    if any(spec.repeat for spec in idle_actions) or (idle_actions and interval <= 0):
+        raise ValueError("idle actions must play once with a positive interval")
+    return CharacterCatalog(display_size, animations, variants, idle_actions, interval)

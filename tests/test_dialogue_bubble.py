@@ -1,0 +1,107 @@
+from kanshan_pet.ui.dialogue_bubble import DialogueBubble
+from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtTest import QSignalSpy, QTest
+from PySide6.QtWidgets import QLabel, QPushButton
+
+
+def make_bubble(qt_app):
+    bubble = DialogueBubble()
+    bubble.reposition(QRect(400, 400, 128, 128), QRect(0, 0, 1000, 800))
+    return bubble
+
+
+def test_comic_window_sizes_from_full_text_and_stays_stable_while_typing(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        assert bubble.windowFlags() & Qt.WindowType.Tool
+        assert bubble.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        bubble.show_message("你好呀！")
+        short_size = bubble.size()
+        assert bubble.isVisible()
+        assert bubble.geometry().intersected(QRect(400, 400, 128, 128)).isEmpty()
+        bubble.show_message("看山正在逐字展示一段更长的消息。" * 5, kind="answer")
+        long_size = bubble.size()
+        assert long_size.width() >= short_size.width()
+        assert long_size.height() >= short_size.height()
+        assert long_size != short_size
+        tick = QSignalSpy(bubble.findChildren(QTimer)[0].timeout)
+        assert tick.wait(1000)
+        assert bubble.size() == long_size
+    finally:
+        bubble.close()
+
+
+def test_typewriter_pages_and_answer_lifecycle(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        bubble.show_message("答" * 180, kind="answer")
+        label = bubble.findChild(QLabel)
+        buttons = bubble.findChildren(QPushButton)
+        next_button = next(button for button in buttons if button.text() == "下一页")
+        close_button = next(button for button in buttons if button.text() == "关闭")
+        assert next_button.isVisible()
+        assert label.text() == ""
+        timer = next(timer for timer in bubble.findChildren(QTimer) if timer.isActive())
+        tick = QSignalSpy(timer.timeout)
+        assert tick.wait(1000)
+        assert len(label.text()) == 1
+        assert bubble.isVisible()
+        QTest.mouseClick(next_button, Qt.MouseButton.LeftButton)
+        assert len(label.text()) > 1
+        assert bubble._page_index == 0
+        while next_button.isVisible():
+            QTest.mouseClick(next_button, Qt.MouseButton.LeftButton)
+            qt_app.processEvents()
+        assert bubble.isVisible()
+        QTest.mouseClick(close_button, Qt.MouseButton.LeftButton)
+        assert not bubble.isVisible()
+        assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+    finally:
+        bubble.close()
+
+
+def test_replacement_empty_message_and_reposition(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        bubble.show_message("旧消息" * 20)
+        bubble.show_message("新消息", kind="answer")
+        assert bubble.findChild(QLabel).text() == ""
+        bubble.reposition(QRect(0, 0, 128, 128), QRect(0, 0, 320, 240))
+        assert QRect(0, 0, 320, 240).contains(bubble.geometry())
+        bubble.show_message("   ")
+        assert bubble.isVisible()
+        bubble.dismiss()
+        bubble.dismiss()
+        assert not bubble.isVisible()
+        assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+    finally:
+        bubble.close()
+
+
+def test_answer_is_plain_text_and_never_auto_hides(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        bubble.show_message("<b>原文</b>", kind="answer")
+        for _ in bubble._units:
+            bubble._type_one()
+        assert bubble.findChild(QLabel).text() == "<b>原文</b>"
+        assert bubble.isVisible()
+        assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+        bubble.show_message("新答案", kind="answer")
+        assert bubble.findChild(QLabel).text() == ""
+        assert bubble.isVisible()
+    finally:
+        bubble.close()
+
+
+def test_local_single_page_auto_hides_after_typing(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        bubble.show_message("你好")
+        hide_timer = next(timer for timer in bubble.findChildren(QTimer) if timer.isSingleShot())
+        finished = QSignalSpy(hide_timer.timeout)
+        assert finished.wait(4000)
+        qt_app.processEvents()
+        assert not bubble.isVisible()
+    finally:
+        bubble.close()

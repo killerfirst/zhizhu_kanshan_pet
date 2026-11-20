@@ -105,6 +105,17 @@ flowchart LR
 | `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id, question}`，响应 `{request_id, answer}`；错误使用稳定 `code/message/retryable` 形状。HTTP 状态码、认证和配额需 PoC/官方接口核实后冻结 |
 | `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: str) -> ProviderAnswer`; 只由后端调用；密钥经环境/密钥管理注入；超时和供应商错误映射为内部错误 |
 
+### 桌宠边缘吸附与对话展示增补（设计已批准，当前参数与验收状态见交付报告）
+
+- `PetWindow` 仍是单个角色窗口，负责鼠标输入与本地角色状态。真实拖拽释放时可调用纯位置计算，根据当前屏幕可用区域和已批准阈值决定贴边；点击、拖拽中断和程序关闭不得触发吸附。吸附仅改变 UI 位置，不改变 GIF 素材、OCR 或后端接口。
+- 由 `PetWindow` 持有并关闭一个独立 `DialogueBubble` 顶层 Qt 窗口，避免把文字塞进固定 128×128 的角色窗口。它负责漫画风格绘制、文本度量/分页、逐字显示、跟随定位、隐藏和定时器释放；所有 QWidget 操作限定 GUI 线程。用户已确认本轮 Windows 人工验收通过；本次收尾未重复执行。
+- UI 展示入口为 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer"] = "interaction") -> None`，供本地固定台词使用，也供未来应用组合层转发已经校验为当前任务的 `answer_ready(task_id, answer)`。`answer` 展示期间本地台词不抢占。对话框不接收原图、不发送网络请求，不自行判定问答任务有效性；新消息替换旧消息时停止旧的逐字与翻页状态。未来问答接线仍需在对应任务审查并测试，当前未实现。
+- 本地台词选择是 UI 内的有限、可测试的互动策略；不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
+
+该增补的窗口所有权和替代方案见 [ADR 0001](adr/0001-pet-dialogue-window.md)。本段不改变前文已批准的 OCR、隐私、客户端/服务端边界；自动化与实机验证范围见 [交付报告](reports/pet-edge-dialogue.md)。
+
+当前代码的吸附默认阈值为 48 Qt 逻辑像素；用户确认当前功能全部人工验收通过后，本任务规格及 48/49 像素边界测试已同步，全量回归 70 passed。几何函数与窗口所有权架构未变；人工验收的显示器配置和逐项原始记录未另行提供，证据边界见交付报告。
+
 ### OCR IPC 最小协议提案
 
 Worker 启动后先输出 `{"v":1,"type":"ready"}` 或 `{"v":1,"type":"startup_error","code":"..."}`。请求：`{"v":1,"type":"recognize","id":"...","image":"..."}`；响应：`{"v":1,"type":"result","id":"...","text":"...","items":[]}` 或 `{"v":1,"type":"error","id":"...","code":"...","message":"..."}`。每条消息一行 UTF-8 JSON，stdout 不得有非协议输出，消息大小上限、图像载荷格式和可选块字段在 IPC PoC 后确定。协议版本不匹配视作协议错误，不尝试猜测解析。
