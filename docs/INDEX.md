@@ -11,6 +11,7 @@
 | [reports/pet-v0.md](reports/pet-v0.md) | Pet V0 的代码、测试、Windows 实机与性能验收证据 | 审查桌宠基础互动交付时 |
 | [reports/pet-gif.md](reports/pet-gif.md) | 三张 GIF 的接入、回归和资源验收证据 | 审查动画替换与扩展时 |
 | [reports/pet-edge-dialogue.md](reports/pet-edge-dialogue.md) | 吸附与对话实现、测试及人工验收状态 | 审查本轮桌宠交付时 |
+| [reports/phase01-risk-validation.md](reports/phase01-risk-validation.md) | Phase 01 高风险技术验证的已执行证据、限制及待审策略；当前为阶段记录 | 开发截图、OCR、知乎服务或 Qt 异步接线前 |
 | [reuse/pet-edge-dialogue.md](reuse/pet-edge-dialogue.md) | 上游气泡定位函数的实际适配、版权及边界 | 修改气泡定位或检查第三方复用时 |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 已导入第三方源码的版权与许可索引 | 分发或审查代码复用时 |
 | [adr/0001-pet-dialogue-window.md](adr/0001-pet-dialogue-window.md) | 已批准的对话框窗口所有权和问答展示边界 | 修改桌宠对话架构时 |
