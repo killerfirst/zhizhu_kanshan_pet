@@ -13,8 +13,9 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from .animation_catalog import CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
 from .dialogue_bubble import DialogueBubble
-from .dialogue_lines import choose_line
+from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
+from .question_panel import QuestionPanel
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ def _clamp_to_available(position: QPoint, available: QRect, size: QSize) -> QPoi
 class PetWindow(QWidget):
     """Own one pet animation player and the local mouse interactions."""
 
-    def __init__(self) -> None:
+    def __init__(self, app_controller=None) -> None:
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -55,6 +56,15 @@ class PetWindow(QWidget):
         self.setToolTip("右键退出")
 
         self._menu = QMenu(self)
+        self._app_controller = app_controller
+        self._question_panel = None
+        if app_controller is not None:
+            self._menu.addAction("截图识别", app_controller.begin_capture)
+            self._question_panel = QuestionPanel(self)
+            app_controller.review_ready.connect(self._show_question_review)
+            app_controller.no_text_detected.connect(self._show_no_text_feedback)
+            app_controller.failed.connect(self._show_capture_error)
+            self._question_panel.capture_requested.connect(app_controller.begin_capture)
         self._menu.addAction("退出", self.close)
         self._bubble = DialogueBubble(self)
         self._dialogue_rng = random.Random()
@@ -170,7 +180,10 @@ class PetWindow(QWidget):
         super().mouseReleaseEvent(event)
 
     def show_message(
-        self, text: str, *, kind: Literal["interaction", "answer"] = "interaction"
+        self,
+        text: str,
+        *,
+        kind: Literal["interaction", "answer", "feedback"] = "interaction",
     ) -> None:
         """Display local plain text; answer task validation belongs to the app layer."""
         if self._closed or not text.strip():
@@ -183,6 +196,19 @@ class PetWindow(QWidget):
         if screen is not None:
             self._bubble.reposition(self.geometry(), screen.availableGeometry())
         self._bubble.show_message(text, kind=kind)
+
+    def _show_question_review(self, _task_id, draft) -> None:
+        if not self._closed and self._question_panel is not None:
+            self._question_panel.show_draft(draft)
+
+    def _show_capture_error(self, _task_id, error) -> None:
+        if not self._closed:
+            self.show_message(f"截图识别失败：{error}")
+
+    def _show_no_text_feedback(self, _task_id) -> None:
+        if not self._closed:
+            line = choose_feedback_line("ocr_no_text", self._dialogue_rng)
+            self.show_message(line, kind="feedback")
 
     def _show_local_line(self, event: Literal["click", "drag_release"]) -> None:
         if self._bubble.message_kind == "answer":
@@ -270,6 +296,10 @@ class PetWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self._closed = True
+        if self._app_controller is not None:
+            self._app_controller.shutdown()
+        if self._question_panel is not None:
+            self._question_panel.close()
         self._bubble.close()
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()

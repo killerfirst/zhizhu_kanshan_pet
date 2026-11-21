@@ -1,5 +1,5 @@
 import pytest
-from kanshan_pet.ui.dialogue_lines import choose_line
+from kanshan_pet.ui.dialogue_lines import choose_feedback_line, choose_line
 
 
 class StubRandom:
@@ -25,3 +25,15 @@ def test_each_event_has_own_fixed_lines():
 
 def test_unknown_event_has_no_line():
     assert choose_line("idle", StubRandom(0)) is None
+
+
+def test_ocr_no_text_uses_separate_fixed_feedback_without_daily_probability():
+    class ChoiceOnly:
+        def choice(self, choices):
+            return choices[0]
+
+        def random(self):
+            raise AssertionError("OCR feedback must bypass daily probability")
+
+    assert choose_feedback_line("ocr_no_text", ChoiceOnly()) == "对不起啊，我看不清，再拍一次吧。"
+    assert choose_line("click", StubRandom(0)) in ("你好呀！", "今天有什么新发现？")

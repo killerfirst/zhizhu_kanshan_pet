@@ -8,7 +8,7 @@
 
 Windows，项目受控 Python 3.12，锁定 PySide6 6.12.0、RapidOCR 3.10.0、ONNX Runtime 1.32.0、httpx 0.28.1。脚本只使用合成图像/文本与本机假 HTTP 服务；未接入产品源码，未发真实知乎请求，未使用 Access Secret。`docs/INTERFACES.md` 当前不存在，架构中的公共接口仍为草案。
 
-## C1：直答 Agent
+## C1：直答 Agent（证据不足，尚未验证通过；未判定不可接入）
 
 用户提供的 `docs/references/zhihuAgent.md` 写明 `POST https://developer.zhihu.com/v1/chat/completions`、Bearer Access Secret、秒级 `X-Request-Timestamp`、`model/messages/stream` 和非流式/流式错误示例。公开[开发平台](https://developer.zhihu.com/)与[额度文档](https://developer.zhihu.com/docs?key=quota)支持鉴权方向与 `zhida_openai` 额度项；用户报告当前账号已开通能力。未获取本项目 Access Secret，也未实际调用；租户模型权限、HTTP 状态、额度归属与比赛评价期额度仍未实测。用户已明确本项目不用知乎 CLI 或工作台 Token。**结论：证据不足，尚未验证通过；这不是“不可接入”的判定。**
 
@@ -37,12 +37,12 @@ Windows，项目受控 Python 3.12，锁定 PySide6 6.12.0、RapidOCR 3.10.0、O
 ## 后续实现边界
 
 - 本报告仅把已经观察到的平台/依赖行为提供给后续开发者；不直接批准正式截图 UI、OCR IPC 字段、服务端路由、重试策略或线程数。
-- Phase 01 的四项 Roadmap 勾选保持未完成。C1 等待后期 Access Secret 的安全配置和一次获准合成调用；C2 等待其他单屏缩放档位与修复后物理 Esc；C3 待 IPC/临时文件/恢复策略审查；C4 待等待期间物理操作时序确认。
+- Roadmap 已按用户决定勾选 C2（单屏范围）、C3 和 C4；C1 保持未勾选，状态为“证据不足，尚未验证通过”，不代表不可接入。后续 C1 需安全配置 Access Secret 并经批准进行一次合成调用；C3 的生产临时文件 ACL/清理责任仍待设计审查。多屏明确不在本阶段范围。
 - `.scratch/check/` 是本阶段验证工作区，不是应用开发目录。正式功能开发仍遵守 `AGENTS.md` 的接口审批、Red → Green → Refactor → Verify、真实边界测试和隐私约束。
 
 ## 2026-11-20 Post-fix physical Escape retest
 
-The user confirmed that pressing Escape during selection now exits successfully. Record `capture_samples/manual_selection_20261120_223708_855600.json` shows DISPLAY1, DPR 1.25, `status=cancelled`, and no output image. This verifies Escape cancellation in the tested single-screen focus scenario. The 100%, 150%, 175%, and 200% scaling levels remain untested, so C2 is not marked fully complete.
+The user confirmed that pressing Escape during selection now exits successfully. Record `capture_samples/manual_selection_20261120_223708_855600.json` shows DISPLAY1, DPR 1.25, `status=cancelled`, and no output image. The user later explicitly accepted the single-screen Roadmap item as passed; untested scale levels remain a measurement limitation, and multi-screen behavior is excluded.
 
 
 ## 2026-11-20 Follow-up: accepted C2 scope and C3/C4 reruns

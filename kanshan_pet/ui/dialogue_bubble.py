@@ -54,20 +54,26 @@ class DialogueBubble(QWidget):
         self._page_index = 0
         self._units: tuple[str, ...] = ()
         self._typed_count = 0
-        self._kind: Literal["interaction", "answer"] = "interaction"
+        self._kind: Literal["interaction", "answer", "feedback"] = "interaction"
         self._body_width = 140
         self._tail_side = "bottom"
 
     @property
-    def message_kind(self) -> Literal["interaction", "answer"] | None:
+    def message_kind(self) -> Literal["interaction", "answer", "feedback"] | None:
         return self._kind if self.isVisible() else None
 
     def show_message(
-        self, text: str, *, kind: Literal["interaction", "answer"] = "interaction"
+        self,
+        text: str,
+        *,
+        kind: Literal["interaction", "answer", "feedback"] = "interaction",
     ) -> None:
-        if not text.strip() or (kind == "interaction" and self.message_kind == "answer"):
+        current_kind = self.message_kind
+        if not text.strip() or (kind != "feedback" and current_kind == "feedback"):
             return
-        if kind not in ("interaction", "answer"):
+        if kind == "interaction" and current_kind == "answer":
+            return
+        if kind not in ("interaction", "answer", "feedback"):
             raise ValueError("unknown dialogue kind")
         self._typing_timer.stop()
         self._hide_timer.stop()

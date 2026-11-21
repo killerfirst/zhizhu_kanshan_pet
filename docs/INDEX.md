@@ -3,7 +3,7 @@
 | 文档 | 用途 | 何时阅读 |
 |---|---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 已审查通过的 Phase 00 详细架构，含模块、接口、时序、生命周期和未决验证项 | 实施核心模块前及处理未决选择时 |
-| [PRD.md](PRD.md) | 产品目标及获批的新需求方向；当前边缘吸附参数和验收证据见交付报告 | 评估产品范围或新增需求时 |
+| [PRD.md](PRD.md) | 产品目标及获批需求；含边缘吸附、角色对话与 OCR 质量反馈要求 | 评估产品范围或新增需求时 |
 | [TECH-STACK.md](TECH-STACK.md) | 已选技术路线与模块责任边界；部分服务能力仍待核实 | 讨论依赖、平台能力、部署与打包选择时 |
 | [../README.md](../README.md) | 仓库概览、环境准备和常用运行/检查命令 | 新成员首次进入仓库 |
 | [../CONTEXT.md](../CONTEXT.md) | 产品背景、流程术语和当前状态 | 需要理解领域语义时 |
@@ -12,10 +12,12 @@
 | [reports/pet-gif.md](reports/pet-gif.md) | 三张 GIF 的接入、回归和资源验收证据 | 审查动画替换与扩展时 |
 | [reports/pet-edge-dialogue.md](reports/pet-edge-dialogue.md) | 吸附与对话实现、测试及人工验收状态 | 审查本轮桌宠交付时 |
 | [reports/phase01-risk-validation.md](reports/phase01-risk-validation.md) | Phase 01 高风险技术验证的已执行证据、限制及待审策略；当前为阶段记录 | 开发截图、OCR、知乎服务或 Qt 异步接线前 |
+| [reports/phase02-ocr.md](reports/phase02-ocr.md) | Phase 02 主动截图、本地 OCR、审核草稿的实现范围、自动化/Windows 实机验收和性能证据 | 审查截图/OCR 功能实现与交付证据时 |
+| [reports/ocr-confidence-feedback.md](reports/ocr-confidence-feedback.md) | OCR 逐行分数、空文本/低分反馈实现、校准边界和自动化/Windows 实机验收证据 | 审查 OCR 质量反馈实现时 |
 | [reuse/pet-edge-dialogue.md](reuse/pet-edge-dialogue.md) | 上游气泡定位函数的实际适配、版权及边界 | 修改气泡定位或检查第三方复用时 |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 已导入第三方源码的版权与许可索引 | 分发或审查代码复用时 |
 | [adr/0001-pet-dialogue-window.md](adr/0001-pet-dialogue-window.md) | 已批准的对话框窗口所有权和问答展示边界 | 修改桌宠对话架构时 |
 
 项目稳定规则见仓库根目录 `AGENTS.md`。`ARCHITECTURE.md` 已通过 Phase 00 审查；其中标明的未决事项仍需验证或另行批准。
 
-本轮已批准的任务文档位于 `.scratch/pet/edge_dialogue/`；该目录当前由 `.gitignore` 忽略，若需纳入 Git，须另行确定归档路径或显式跟踪。
+本轮任务文档分别位于 `.scratch/pet/edge_dialogue/`、`.scratch/ocr/` 和 `.scratch/ocr-confidence-feedback/`；这些目录当前由 `.gitignore` 忽略，若需纳入 Git，须另行确定归档路径或显式跟踪。OCR 质量反馈的自动化实现和 Windows 实机验收已完成；阈值本地配置化作为后续独立扩展登记在 ROADMAP。

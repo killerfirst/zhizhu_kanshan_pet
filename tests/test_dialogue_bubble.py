@@ -94,6 +94,23 @@ def test_answer_is_plain_text_and_never_auto_hides(qt_app):
         bubble.close()
 
 
+def test_feedback_replaces_old_messages_and_daily_interaction_cannot_cover_it(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        bubble.show_message("旧答案", kind="answer")
+        bubble.show_message("OCR 固定反馈", kind="feedback")
+
+        assert bubble.message_kind == "feedback"
+        assert bubble._pages == ("OCR 固定反馈",)
+
+        bubble.show_message("日常互动", kind="interaction")
+
+        assert bubble.message_kind == "feedback"
+        assert bubble._pages == ("OCR 固定反馈",)
+    finally:
+        bubble.close()
+
+
 def test_local_single_page_auto_hides_after_typing(qt_app):
     bubble = make_bubble(qt_app)
     try:

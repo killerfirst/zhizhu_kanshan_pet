@@ -46,10 +46,25 @@ def test_real_entrypoint_exits_after_only_window_closes():
 
 def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
     created = []
+    controllers = []
+
+    class FakeController:
+        def __init__(self):
+            controllers.append(self)
+            self.started = 0
+            self.closed = 0
+            self.shutdown_complete = type("SignalStub", (), {"connect": lambda *_args: None})()
+
+        def start(self):
+            self.started += 1
+
+        def shutdown(self):
+            self.closed += 1
 
     class FakeWindow:
-        def __init__(self):
+        def __init__(self, controller):
             created.append(self)
+            self.controller = controller
             self.shown = False
 
         def show(self):
@@ -58,16 +73,24 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
     class FakeApplication:
         def __init__(self, argv):
             assert argv == ["pet-test"]
+            self.aboutToQuit = type("SignalStub", (), {"connect": lambda *_args: None})()
+            self.quit = lambda: None
+
+        def setQuitOnLastWindowClosed(self, _value):
+            pass
 
         def exec(self):
             return 7
 
     monkeypatch.setattr(app_module, "QApplication", FakeApplication)
     monkeypatch.setattr(app_module, "PetWindow", FakeWindow, raising=False)
+    monkeypatch.setattr(app_module, "AppController", FakeController, raising=False)
     try:
         assert main(["pet-test"]) == 7
         assert len(created) == 1
         assert created[0].shown
+        assert created[0].controller is controllers[0]
+        assert controllers[0].started == 1
     finally:
         for widget in QApplication.topLevelWidgets():
             widget.close()

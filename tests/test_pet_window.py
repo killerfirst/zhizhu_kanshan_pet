@@ -7,7 +7,7 @@ from kanshan_pet.ui.animation_catalog import load_catalog
 from kanshan_pet.ui.animation_player import AnimationPlayer
 from kanshan_pet.ui.dialogue_bubble import DialogueBubble
 from kanshan_pet.ui.pet_window import PetWindow
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QMouseEvent
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMenu
@@ -53,6 +53,34 @@ def test_context_menu_exposes_exit(window, qt_app):
     exit_action.trigger()
     qt_app.processEvents()
     assert not window.isVisible()
+
+
+def test_context_menu_starts_user_requested_screenshot_and_closes_controller(qt_app):
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+
+        def __init__(self):
+            super().__init__()
+            self.started = 0
+            self.closed = 0
+
+        def begin_capture(self):
+            self.started += 1
+
+        def shutdown(self):
+            self.closed += 1
+
+    controller = FakeController()
+    pet = PetWindow(app_controller=controller)
+    actions = {action.text(): action for action in pet._menu.actions()}
+
+    assert "截图识别" in actions
+    actions["截图识别"].trigger()
+    assert controller.started == 1
+    pet.close()
+    assert controller.closed == 1
 
 
 def test_click_feedback_returns_to_idle(window, qt_app):
@@ -224,6 +252,42 @@ def test_answer_is_not_replaced_by_local_dialogue(window, monkeypatch):
     window.close()
     assert not bubble.isVisible()
     assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+
+
+def test_no_text_feedback_bypasses_daily_pool_and_resists_daily_interaction(qt_app, monkeypatch):
+    from kanshan_pet.ui import pet_window
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+
+        def begin_capture(self):
+            pass
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr(
+        pet_window,
+        "choose_feedback_line",
+        lambda event, rng: "对不起啊，我看不清，再拍一次吧。",
+    )
+    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: "日常台词")
+    controller = FakeController()
+    window = PetWindow(app_controller=controller)
+    try:
+        controller.no_text_detected.emit("task-no-text")
+        bubble = window.findChild(DialogueBubble)
+        assert bubble.message_kind == "feedback"
+        assert bubble._pages == ("对不起啊，我看不清，再拍一次吧。",)
+
+        window._show_local_line("click")
+
+        assert bubble.message_kind == "feedback"
+        assert bubble._pages == ("对不起啊，我看不清，再拍一次吧。",)
+    finally:
+        window.close()
 
 
 def test_invalid_interactions_never_start_dialogue(window, monkeypatch):

@@ -22,7 +22,7 @@
 ### 未确认/不得当作既定事实
 
 - `docs/TECH-STACK.md` 所列快捷键、系统托盘、JSON 设置、自动或可选历史保存、个人知识库、一键收藏、Nuitka/Inno Setup 均未在项目指南中批准为 V0 必需行为。
-- 知乎直答 Agent 的正式 API、认证、授权、请求/响应格式、限额和可商用条件均未核实。不得据模块表推断存在可用 API。
+- 知乎直答 Agent 的正式 API、认证、授权、请求/响应格式、限额和可商用条件均未核实。当前 C1 状态为“证据不足、尚未验证通过”，并非判定不可接入；不得据模块表推断本项目账号已具备可用 API 权限。
 - Python 3.12 是暂定版本；依赖版本、RapidOCR 调用签名、Qt 对话框对 DPI/多屏的行为、具体打包方式均待 PoC。
 
 ## 2. 需求/技术路线冲突与处理建议
@@ -82,7 +82,8 @@ flowchart LR
 |---|---|---|
 | `TaskId` | UUID 字符串 | 每次截图问答流程唯一；所有异步结果回带 ID |
 | `ImageFrame` | `QImage`（进程内） | 有效、非空、具有捕获时的屏幕坐标元数据；不序列化到知识服务 |
-| `OCRResult` | `text: str`, `items: tuple[OCRItem,...]`（可选原始块）, `task_id` | 不伪造置信度；是否暴露逐块置信度由所用引擎真实输出能力决定 |
+| `OCRItem` | `text: str`, `score: float`（RapidOCR 的逐行真实分数） | 分数范围按引擎契约校验；它是模型分数，不是识别正确率，不得伪造或单独作为自动确认依据 |
+| `OCRResult` | `text: str`, `items: tuple[OCRItem,...]`, `task_id` | `text` 保持现有阅读顺序全文；有识别项时逐项保留真实分数，空结果返回空文本/空项 |
 | `QuestionContext` | `text: str`, `source_task_id: TaskId` | Pydantic 校验去除纯空白；必须经用户明确确认后方可提交 |
 | `Answer` | `text: str`, `request_id: str`（可选） | 原样保留服务回答文本；不把未验证元数据暴露为事实 |
 | `HistoryEntry` | `id`, `created_at`, `thumbnail`, `question`, `answer` | 持久化字段与保留策略待产品批准；不得默认永久保存 |
@@ -109,8 +110,19 @@ flowchart LR
 
 - `PetWindow` 仍是单个角色窗口，负责鼠标输入与本地角色状态。真实拖拽释放时可调用纯位置计算，根据当前屏幕可用区域和已批准阈值决定贴边；点击、拖拽中断和程序关闭不得触发吸附。吸附仅改变 UI 位置，不改变 GIF 素材、OCR 或后端接口。
 - 由 `PetWindow` 持有并关闭一个独立 `DialogueBubble` 顶层 Qt 窗口，避免把文字塞进固定 128×128 的角色窗口。它负责漫画风格绘制、文本度量/分页、逐字显示、跟随定位、隐藏和定时器释放；所有 QWidget 操作限定 GUI 线程。用户已确认本轮 Windows 人工验收通过；本次收尾未重复执行。
-- UI 展示入口为 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer"] = "interaction") -> None`，供本地固定台词使用，也供未来应用组合层转发已经校验为当前任务的 `answer_ready(task_id, answer)`。`answer` 展示期间本地台词不抢占。对话框不接收原图、不发送网络请求，不自行判定问答任务有效性；新消息替换旧消息时停止旧的逐字与翻页状态。未来问答接线仍需在对应任务审查并测试，当前未实现。
-- 本地台词选择是 UI 内的有限、可测试的互动策略；不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
+- UI 展示入口为 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback"] = "interaction") -> None`，供本地固定台词使用，也供未来应用组合层转发已经校验为当前任务的 `answer_ready(task_id, answer)`。`answer` 展示期间日常互动台词不抢占；当前任务的 `feedback` 可以替换旧答案/日常气泡，并在显示期间不被日常互动覆盖。对话框不接收原图、不发送网络请求，不自行判定问答任务有效性；新消息替换旧消息时停止旧的逐字与翻页状态。未来问答接线仍需在对应任务审查并测试，当前未实现。
+- 本地日常台词选择是 UI 内的有限、可测试互动策略；按 click/drag_release 选择各自台词池并以既有随机概率触发，不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
+
+### OCR 质量反馈增补（产品需求及默认提示阈值已批准）
+
+- Worker 结果通过现有 `OCRResult.items` 提供每行真实 `text` 与 RapidOCR `score`；不传截图或识别文本到外部服务。现有 RapidOCR `Global.text_score=0.5` 会在引擎内部过滤低分文本行，产品提示阈值与引擎过滤值是不同概念；Worker 的引擎配置须在审查的实现计划中确保待提示的行不会预先被滤掉。
+- 无任何可用文本时，QuestionController 保持现有空草稿/可恢复审核路径，并触发独立 `ocr_no_text` 桌宠固定反馈；不把空文本当成 IPC/引擎故障，也不进入知识提交。
+- 有文字时，识别结果始终保留在可编辑草稿中。若任一行分数低于已批准默认值 `T_review=0.98`，则向审核面板给出检查/重拍提示；分数不得清除内容或触发自动确认。该分数是模型信号，不代表准确率，不能保证发现所有错误识别。Worker 使用 `Global.text_score=0.0` 保留候选，和应用提示阈值分离。
+- 非空旧式 OCR 结果若没有 `items`/分数，按“分数不可用”提醒人工检查；不得伪装为高分，也不得误归类成“无可用文字”。
+- OCR 反馈台词与 click/drag_release 日常台词池分开；由当前 OCR 结果事件直接选择，不通过日常互动的随机触发概率。当前任务反馈可替换旧气泡并阻止日常台词覆盖；旧 task ID 不产生反馈。
+- 本增补复用既定 `AppController`、`OCRService`、`QuestionController` 和 `PetWindow` 所有权，不改变进程边界、线程模型、隐私边界或新增依赖；IPC 结果字段及 DTO 的实现细节需测试并记录在新任务交付材料中。无需新增架构 ADR。
+
+详细产品验收、阈值证据和测试计划见 `.scratch/ocr-confidence-feedback/SPEC.md`、`PLAN.md` 与 `SCORE-CALIBRATION.md`。自动化实现和验证已完成；Windows 实机人工验收仍待用户确认，Phase 02 对应反馈路线图条目保持未完成直至验收。用户可通过本地配置调整阈值是后续独立扩展，不改变本次固定默认值的实现范围。
 
 该增补的窗口所有权和替代方案见 [ADR 0001](adr/0001-pet-dialogue-window.md)。本段不改变前文已批准的 OCR、隐私、客户端/服务端边界；自动化与实机验证范围见 [交付报告](reports/pet-edge-dialogue.md)。
 
@@ -118,7 +130,9 @@ flowchart LR
 
 ### OCR IPC 最小协议提案
 
-Worker 启动后先输出 `{"v":1,"type":"ready"}` 或 `{"v":1,"type":"startup_error","code":"..."}`。请求：`{"v":1,"type":"recognize","id":"...","image":"..."}`；响应：`{"v":1,"type":"result","id":"...","text":"...","items":[]}` 或 `{"v":1,"type":"error","id":"...","code":"...","message":"..."}`。每条消息一行 UTF-8 JSON，stdout 不得有非协议输出，消息大小上限、图像载荷格式和可选块字段在 IPC PoC 后确定。协议版本不匹配视作协议错误，不尝试猜测解析。
+Worker 启动后先输出 `{"v":1,"type":"ready"}` 或 `{"v":1,"type":"startup_error","code":"..."}`。请求：`{"v":1,"type":"recognize","id":"...","image":"..."}`；响应：`{"v":1,"type":"result","id":"...","text":"...","items":[]}` 或 `{"v":1,"type":"error","id":"...","code":"...","message":"..."}`。每条消息一行 UTF-8 JSON，stdout 不得有非协议输出，消息大小上限和图像载荷格式按已验证实现执行。OCR 质量反馈按该既有提案在 result 中使用可选 `items` 字段；每个 item 的 text/score 配对契约见 OCR-FEEDBACK SPEC。该字段为向后兼容的增补，不改变 v1 的既有字段含义；协议测试须覆盖缺少 items 的旧式结果和含 items 的结果。
+
+2026-11-21：用户批准 `image` 使用内存 PNG 字节的 Base64 编码；不创建临时图片文件。实现限制单张 PNG 解码前的字节大小为 32 MiB，协议行大小按 Base64 膨胀比例及 JSON 固定字段开销计算并限制。该选择用于本项目客户端与常驻 Worker 的本地 IPC，不改变外部服务隐私边界。
 
 ## 7. 状态所有权、流程和时序
 
@@ -168,6 +182,8 @@ sequenceDiagram
 - 服务端连接超时、响应超时及响应体上限均需配置；默认不自动重试非幂等问答调用。若服务契约保证 request_id 幂等，再评估单次重试。
 - 历史 SQLite 写入串行化（同一连接归属单一 repository/线程），事务失败回滚并保留原数据；损坏/迁移失败明确报错，不静默重建数据库。保存和删除规则批准前不实现清理任务。
 - 关闭顺序：拒绝新任务 → 取消当前捕获/问答 → 使 task_id 失效并停止回调更新 → 请求 OCR Worker 正常退出 → 有界等待后终止本应用启动的进程 → 关闭网络客户端 → 关闭数据库连接 → 销毁窗口和 Qt 应用。不得使用 GUI 线程的无期限 `waitForFinished`。
+
+Phase 02 落地约束：`OCRService` 在 GUI 线程异步管理单个 `QProcess`，最多保留一个活动请求和一个待处理请求；超时或进程故障使相关请求失败，自动恢复最多一次，不重放已失败请求。活动请求取消后仍让 Worker 排空该响应，但按 task ID 丢弃结果。Worker stderr 由服务读取并保留不超过 16 KiB 的诊断尾部；协议 stdout 单帧及未完成缓冲均受 IPC 大小上限约束。`AppController` 在最后窗口关闭后等待 Worker 的有界正常退出/终止信号，再结束 Qt 事件循环。
 
 ## 9. 仓库目录映射
 
