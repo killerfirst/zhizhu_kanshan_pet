@@ -1,4 +1,4 @@
-# 看山截图桌宠：详细架构设计（待审查）
+# 看山截图桌宠：详细架构设计
 
 > 状态：Phase 00 详细设计已通过审查；下列核心边界作为已批准架构约束。  
 > 范围：作为后续初始化与分阶段实现的架构依据；未决事项仍须验证或另行审查，不因本文获批而自动确定。
@@ -8,7 +8,7 @@
 ### 已确认（来自项目指南）
 
 - Windows 桌面陪伴与用户主动截图问答是产品方向；截图本地 OCR，问题上下文经确认后才可对外传输，策略获批前不得自动发送。
-- 客户端采用 Python、PySide6、QScreen、Pydantic、httpx；OCR 采用 RapidOCR、ONNX Runtime，由 QProcess 管理的常驻独立 Worker 执行；本地历史方向为 SQLite + FTS5。
+- 客户端采用 Python、PySide6、QScreen、Pydantic、httpx；OCR 采用 RapidOCR、ONNX Runtime，由 QProcess 管理的独立 Worker 执行。当前实现于应用启动时加载并常驻；已批准的后续变更改为首次有效识别时启动、空闲超时后退出（待实现和验证）；本地历史方向为 SQLite + FTS5。
 - 知乎 Agent 凭据留在服务端；GUI 主线程不能执行阻塞推理或网络请求；应用退出须回收自建资源。
 - `AppController` 拥有应用级 `OCRService` 生命周期；`QuestionController` 不直接管理 OCR 引擎或进程。
 
@@ -17,7 +17,7 @@
 - 将应用组织为桌面客户端 + FastAPI 知识服务两个职责边界。客户端通过 httpx 请求本项目服务，不直连知乎。服务端凭据和第三方协议由后端适配器持有。
 - 知识服务只接收用户确认的最小问题文本；不传截图原图，不默认传 OCR 全文。外发确认由 UI 明确触发，后端再次校验非空输入及长度上限。
 - 初版串行处理一个 OCR 请求及一个问答请求；新任务开始时旧任务取消/失效，结果必须携带任务 ID，过期结果不得更新当前 UI。
-- 历史功能方向为 SQLite + FTS5；保存字段、时机、删除及保留策略尚未决定，未获产品批准前不实施持久化。
+- 历史方向为 SQLite + FTS5；本地完整截图历史已实现并通过 Windows 人工验收，保留 90 天并自动清理。存储契约见 `.scratch/screenshot-history/SPEC.md`，交付证据见 `docs/reports/screenshot-history.md`。问答字段和全文检索仍是后续扩展。
 
 ### 未确认/不得当作既定事实
 
@@ -76,7 +76,7 @@ flowchart LR
 
 ## 5. 核心数据契约
 
-以下 Python 类型表达为接口草案；字段限制和序列化细节须在 PoC 及产品决策后定稿。除标为已确认的隐私边界外，均属拟议。
+以下 Python 类型表达各自状态；当前 Server 问答实现的契约值以 `.scratch/server/SPEC.md`、`PLAN.md` 和实现测试为准。知乎账号授权、额度和真实上游行为仍未验证。
 
 | 类型 | 字段/含义 | 约束 |
 |---|---|---|
@@ -85,7 +85,7 @@ flowchart LR
 | `OCRItem` | `text: str`, `score: float`（RapidOCR 的逐行真实分数） | 分数范围按引擎契约校验；它是模型分数，不是识别正确率，不得伪造或单独作为自动确认依据 |
 | `OCRResult` | `text: str`, `items: tuple[OCRItem,...]`, `task_id` | `text` 保持现有阅读顺序全文；有识别项时逐项保留真实分数，空结果返回空文本/空项 |
 | `QuestionContext` | `text: str`, `source_task_id: TaskId` | Pydantic 校验去除纯空白；必须经用户明确确认后方可提交 |
-| `Answer` | `text: str`, `request_id: str`（可选） | 原样保留服务回答文本；不把未验证元数据暴露为事实 |
+| `Answer` | `task_id: TaskId`, `text: str` | 文本去除首尾空白且非空；携带任务 ID 供客户端校验 |
 | `HistoryEntry` | `id`, `created_at`, `thumbnail`, `question`, `answer` | 持久化字段与保留策略待产品批准；不得默认永久保存 |
 | `KnowledgeError` | `code`, `message`, `retryable` | 对 UI 隐去服务端密钥、堆栈和供应商内部响应 |
 
@@ -96,33 +96,47 @@ flowchart LR
 | 类 | 职责 | 公开方法/契约 |
 |---|---|---|
 | `AppController` | 应用组合根；唯一持有应用级服务；启动和关闭协调 | `start() -> None` 幂等；`shutdown() -> None` 幂等且有界，停止接受新任务，取消用例并按序关闭资源 |
-| `QuestionController` | 驱动一次截图问答状态流；持有当前任务 ID 和状态 | `start() -> None`; `begin_capture() -> TaskId`; `cancel(task_id: TaskId) -> bool`; `confirm_and_ask(task_id: TaskId, context: QuestionContext) -> None`; 发出 `state_changed(task_id, state)`、`ocr_ready(task_id, result)`、`answer_ready(task_id, answer)`、`failed(task_id, error)` |
+| `QuestionController` | 驱动一次截图问答状态流；持有当前任务 ID 和状态 | `begin_capture() -> TaskId`; `cancel(task_id: TaskId) -> bool`; `confirm_and_ask(task_id: TaskId, context: QuestionContext) -> bool`; `continue_wait(task_id: TaskId) -> bool`; 发出问答状态、回答/错误和长等待继续提示信号 |
 | `CaptureService` | 管理区域选择 UI 生命周期并产出本地图像 | `capture() -> CaptureHandle`; `CaptureHandle.cancel() -> None`; 完成信号返回 `ImageFrame`，用户取消为 `CaptureCancelled`，捕获失败为 `CaptureFailure` |
-| `OCRService` | QProcess 生命周期、单请求分发、IPC 编解码、超时和有界恢复 | `start() -> None`; `recognize(task_id: TaskId, image: ImageFrame) -> None`; `cancel(task_id: TaskId) -> bool`; `shutdown() -> None`; `state` 只读；响应信号带 task_id。调用不阻塞 GUI |
+| `OCRService` | QProcess 生命周期、单请求分发、IPC 编解码、超时和有界恢复；后续增加按需启动与空闲退出 | 当前公开入口 `start() -> None`; `recognize(task_id: TaskId, image: ImageFrame) -> bool`; `cancel(task_id: TaskId) -> bool`; `shutdown() -> None`; `state` 只读；响应信号带 task_id。后续保留 `recognize` 契约作为启动入口，空闲配置接口在任务规格中确定；调用不阻塞 GUI |
 | `OCRWorker` | 从 stdin 接受协议帧、模型初始化一次、逐条识别、stdout 输出协议帧 | `run() -> int`; 单请求输入包含版本、request_id 和图像字节/路径载荷（具体编码待 PoC）；结果/错误输出严格一行 JSON；诊断日志写 stderr |
 | `QuestionContextBuilder` | 从 OCR 文本提出可审阅的问题草稿，不自行外发 | `build(result: OCRResult) -> QuestionContextDraft`; 输入无可用文本返回 `NoRecognizedText`；提取策略不虚构模型能力，初版可先提供 OCR 文本供用户编辑 |
-| `KnowledgeClient` | 调用自有 FastAPI 知识服务，超时、取消和响应校验 | `ask(context: QuestionContext, task_id: TaskId) -> Awaitable[Answer]`; `close() -> None`; 请求只含确认后的问题文本和关联 ID；服务错误转为 `KnowledgeError` |
+| `KnowledgeClient` | 调用自有 FastAPI 知识服务，硬超时、取消和响应校验 | `ask(context: QuestionContext, task_id: TaskId) -> bool`; `cancel(task_id: TaskId) -> bool`; 请求只含确认后的问题文本和关联 ID；服务错误转为 `KnowledgeError`；默认为请求设 305 秒总上限 |
 | `HistoryRepository` | 历史记录唯一读写边界 | `save(entry: HistoryEntry) -> None`; `get(entry_id: str) -> HistoryEntry | None`; `search(query: str, limit: int) -> Sequence[HistoryEntry]`; `delete(entry_id: str) -> bool`; SQL/迁移错误显式上抛 `HistoryError`。此接口待保存策略批准 |
-| `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id, question}`，响应 `{request_id, answer}`；错误使用稳定 `code/message/retryable` 形状。HTTP 状态码、认证和配额需 PoC/官方接口核实后冻结 |
-| `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: str) -> ProviderAnswer`; 只由后端调用；密钥经环境/密钥管理注入；超时和供应商错误映射为内部错误 |
+| `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
+| `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: UUID) -> ProviderAnswer`; 只由后端调用；最多 5 个密钥由 `server/.secrets/zhihu-agent-secrets.json` 在应用启动时加载；仅 401/403 按配置顺序尝试下一个密钥；限流、服务错误、网络错误、超时和无效响应立即失败；每次请求从首项开始；使用 `zhida-thinking-1p5` 非流式请求和固定提示词；连接阶段超时 5 秒、单次 Provider 尝试绝对时限 60 秒、响应上限 1 MiB |
+
+Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户端只向自有服务发送确认后的问题及任务 UUID；服务端从被 Git 忽略的本地 JSON 文件读取最多 5 个 Access Secret。应用启动时校验配置，修改后重启生效；缺失/空配置时健康检查仍可用，问答返回配置错误。只有上游 401/403 会逐项回退，其他失败立即返回。客户端请求超过 30 秒时桌宠说明仍在等待并允许继续或停止；总请求最长 305 秒，Qt 界面不阻塞。上游成功时只提取 `choices[0].message.content`，不将 `reasoning_content` 展示为回答。以上自动化测试不证明知乎实际账号已获授权或真实接口调用成功。
+
+### 本地截图历史与可扩展菜单（已实现并通过 Windows 人工验收）
+
+- 范围为本地保存用户主动框选的完整原图、菜单打开历史列表、查看单张原图和删除单条记录；成功截图后立即保存，OCR 失败不取消归档；现有框选取消流程不变。“清空全部”不在范围内。
+- 原图作为客户端本地 PNG 文件保存在 `QStandardPaths.AppLocalDataLocation/screenshots/`，SQLite 只保存 ID、时间、相对文件路径及必要图像元数据；90 天后自动清理图片和元数据。图片不上传网络。
+- 数据访问由应用层协调，UI 不直接读写 SQLite 或图片文件。既有唯一写入边界 `HistoryRepository` 管理截图元数据和对应原图；删除操作保持两者一致，失败明确呈现，避免静默制造孤立历史记录。
+- 图片/数据库 I/O 不阻塞 GUI。`AppController` 持有 `HistoryController`，后者管理单一历史工作线程及其 Repository；请求/结果经 Qt 信号返回 GUI 线程，并由应用退出流程有界关闭。
+- 桌宠菜单采用自定义 PySide6 弹出面板，作为可扩展、可视觉定制的功能入口。本次只接通“截图历史”；“设置”和“桌宠设置/装扮”仅以禁用项预留，不实现其业务行为。截图识别、退出等现有入口须保留。
+- 未来问答历史可以通过截图记录 ID 关联问题/回答和缩略图，避免为缩略图需求再保存一份原图；该关联不属于本提案的实现范围。
+- 当前菜单容器只承载已实现的截图历史及既有截图/退出动作；菜单视觉美化属于 UI 层扩展，可沿用现有容器和动作契约，不影响截图历史 Repository、OCR Worker 或业务状态所有权。
+- 后续缩略图应由本地完整 PNG 原图派生，并纳入同一条目的删除及 90 天清理生命周期；问答历史须等问答服务接入、持久化字段和保留策略获批后，使用截图记录 ID 建立关联并设计数据库迁移。
+- “设置”和“桌宠装扮”目前仅为禁用占位。通用设置须先定义配置项、默认值、持久化和校验；装扮须先核查素材授权并定义角色资源清单/切换规则，再接入现有动画目录与播放模块。两者都不应把设置状态写入截图历史 Repository。
 
 ### 桌宠边缘吸附与对话展示增补（设计已批准，当前参数与验收状态见交付报告）
 
 - `PetWindow` 仍是单个角色窗口，负责鼠标输入与本地角色状态。真实拖拽释放时可调用纯位置计算，根据当前屏幕可用区域和已批准阈值决定贴边；点击、拖拽中断和程序关闭不得触发吸附。吸附仅改变 UI 位置，不改变 GIF 素材、OCR 或后端接口。
 - 由 `PetWindow` 持有并关闭一个独立 `DialogueBubble` 顶层 Qt 窗口，避免把文字塞进固定 128×128 的角色窗口。它负责漫画风格绘制、文本度量/分页、逐字显示、跟随定位、隐藏和定时器释放；所有 QWidget 操作限定 GUI 线程。用户已确认本轮 Windows 人工验收通过；本次收尾未重复执行。
-- UI 展示入口为 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback"] = "interaction") -> None`，供本地固定台词使用，也供未来应用组合层转发已经校验为当前任务的 `answer_ready(task_id, answer)`。`answer` 展示期间日常互动台词不抢占；当前任务的 `feedback` 可以替换旧答案/日常气泡，并在显示期间不被日常互动覆盖。对话框不接收原图、不发送网络请求，不自行判定问答任务有效性；新消息替换旧消息时停止旧的逐字与翻页状态。未来问答接线仍需在对应任务审查并测试，当前未实现。
+- UI 展示入口 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback"] = "interaction") -> None` 用于本地固定台词、反馈和纯文字回答；`QuestionController` 校验为当前任务的 `answer_ready(task_id, answer)` 由 `PetWindow` 通过该入口交给原 `DialogueBubble`。回答期间日常互动台词不抢占；当前任务的 `feedback` 可替换旧气泡，并在显示期间不被日常互动覆盖。回答到达时可接管长等待反馈。对话框不接收原图、不发送网络请求，不自行判定问答任务有效性；新消息替换旧消息时停止旧的逐字与翻页状态。当前问答接线见 `.scratch/server/SPEC.md` 和 `docs/reports/server-answer-integration.md`。
 - 本地日常台词选择是 UI 内的有限、可测试互动策略；按 click/drag_release 选择各自台词池并以既有随机概率触发，不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
 
 ### OCR 质量反馈增补（产品需求及默认提示阈值已批准）
 
-- Worker 结果通过现有 `OCRResult.items` 提供每行真实 `text` 与 RapidOCR `score`；不传截图或识别文本到外部服务。现有 RapidOCR `Global.text_score=0.5` 会在引擎内部过滤低分文本行，产品提示阈值与引擎过滤值是不同概念；Worker 的引擎配置须在审查的实现计划中确保待提示的行不会预先被滤掉。
+- Worker 结果通过现有 `OCRResult.items` 提供每行真实 `text` 与 RapidOCR `score`；不传截图或识别文本到外部服务。Worker 当前使用 `Global.text_score=0.0` 保留待审核候选，产品提示阈值 `T_review=0.98` 在应用层独立判断；两者是不同概念。
 - 无任何可用文本时，QuestionController 保持现有空草稿/可恢复审核路径，并触发独立 `ocr_no_text` 桌宠固定反馈；不把空文本当成 IPC/引擎故障，也不进入知识提交。
 - 有文字时，识别结果始终保留在可编辑草稿中。若任一行分数低于已批准默认值 `T_review=0.98`，则向审核面板给出检查/重拍提示；分数不得清除内容或触发自动确认。该分数是模型信号，不代表准确率，不能保证发现所有错误识别。Worker 使用 `Global.text_score=0.0` 保留候选，和应用提示阈值分离。
 - 非空旧式 OCR 结果若没有 `items`/分数，按“分数不可用”提醒人工检查；不得伪装为高分，也不得误归类成“无可用文字”。
 - OCR 反馈台词与 click/drag_release 日常台词池分开；由当前 OCR 结果事件直接选择，不通过日常互动的随机触发概率。当前任务反馈可替换旧气泡并阻止日常台词覆盖；旧 task ID 不产生反馈。
 - 本增补复用既定 `AppController`、`OCRService`、`QuestionController` 和 `PetWindow` 所有权，不改变进程边界、线程模型、隐私边界或新增依赖；IPC 结果字段及 DTO 的实现细节需测试并记录在新任务交付材料中。无需新增架构 ADR。
 
-详细产品验收、阈值证据和测试计划见 `.scratch/ocr-confidence-feedback/SPEC.md`、`PLAN.md` 与 `SCORE-CALIBRATION.md`。自动化实现和验证已完成；Windows 实机人工验收仍待用户确认，Phase 02 对应反馈路线图条目保持未完成直至验收。用户可通过本地配置调整阈值是后续独立扩展，不改变本次固定默认值的实现范围。
+详细产品验收、阈值证据和测试计划见 `.scratch/ocr-confidence-feedback/SPEC.md`、`PLAN.md` 与 `SCORE-CALIBRATION.md`。自动化实现、验证及 Windows 实机人工验收已完成（2026-11-21）；Phase 02 更大的问答状态反馈条目仍待其余流程实现。用户可通过本地配置调整阈值是后续独立扩展，不改变本次固定默认值的实现范围。
 
 该增补的窗口所有权和替代方案见 [ADR 0001](adr/0001-pet-dialogue-window.md)。本段不改变前文已批准的 OCR、隐私、客户端/服务端边界；自动化与实机验证范围见 [交付报告](reports/pet-edge-dialogue.md)。
 
@@ -132,7 +146,7 @@ flowchart LR
 
 Worker 启动后先输出 `{"v":1,"type":"ready"}` 或 `{"v":1,"type":"startup_error","code":"..."}`。请求：`{"v":1,"type":"recognize","id":"...","image":"..."}`；响应：`{"v":1,"type":"result","id":"...","text":"...","items":[]}` 或 `{"v":1,"type":"error","id":"...","code":"...","message":"..."}`。每条消息一行 UTF-8 JSON，stdout 不得有非协议输出，消息大小上限和图像载荷格式按已验证实现执行。OCR 质量反馈按该既有提案在 result 中使用可选 `items` 字段；每个 item 的 text/score 配对契约见 OCR-FEEDBACK SPEC。该字段为向后兼容的增补，不改变 v1 的既有字段含义；协议测试须覆盖缺少 items 的旧式结果和含 items 的结果。
 
-2026-11-21：用户批准 `image` 使用内存 PNG 字节的 Base64 编码；不创建临时图片文件。实现限制单张 PNG 解码前的字节大小为 32 MiB，协议行大小按 Base64 膨胀比例及 JSON 固定字段开销计算并限制。该选择用于本项目客户端与常驻 Worker 的本地 IPC，不改变外部服务隐私边界。
+2026-11-21：用户批准 `image` 使用内存 PNG 字节的 Base64 编码；不创建临时图片文件。实现限制单张 PNG 解码前的字节大小为 32 MiB，协议行大小按 Base64 膨胀比例及 JSON 固定字段开销计算并限制。该选择用于本项目客户端与独立 Worker 的本地 IPC，不改变外部服务隐私边界。
 
 ## 7. 状态所有权、流程和时序
 
@@ -155,6 +169,7 @@ sequenceDiagram
   User->>C: 框选或取消
   C-->>Q: ImageFrame / CaptureCancelled
   Q->>O: recognize(task_id, frame)
+  Note over O,W: 后续按需启动设计：Worker 未运行时先启动并等待 ready
   O->>W: recognize IPC
   W-->>O: result / error
   O-->>Q: OCRResult(task_id)
@@ -184,6 +199,14 @@ sequenceDiagram
 - 关闭顺序：拒绝新任务 → 取消当前捕获/问答 → 使 task_id 失效并停止回调更新 → 请求 OCR Worker 正常退出 → 有界等待后终止本应用启动的进程 → 关闭网络客户端 → 关闭数据库连接 → 销毁窗口和 Qt 应用。不得使用 GUI 线程的无期限 `waitForFinished`。
 
 Phase 02 落地约束：`OCRService` 在 GUI 线程异步管理单个 `QProcess`，最多保留一个活动请求和一个待处理请求；超时或进程故障使相关请求失败，自动恢复最多一次，不重放已失败请求。活动请求取消后仍让 Worker 排空该响应，但按 task ID 丢弃结果。Worker stderr 由服务读取并保留不超过 16 KiB 的诊断尾部；协议 stdout 单帧及未完成缓冲均受 IPC 大小上限约束。`AppController` 在最后窗口关闭后等待 Worker 的有界正常退出/终止信号，再结束 Qt 事件循环。
+
+### 已批准的后续 OCR 资源生命周期变更（待实现和验证）
+
+- `AppController` 仍唯一持有 `OCRService`，但应用启动不应加载 OCR 模型或创建运行中的 Worker。首次成功框选形成的有效 `recognize(task_id, frame)` 请求启动 Worker；取消/失败框选不触发启动。`QuestionController` 保持任务 ID 和业务状态所有权，Worker 的创建、空闲计时与退出仅由 `OCRService` 管理。
+- Worker 启动后仍一次加载模型，按现有 IPC v1 串行处理请求。最后一个活动请求完成、取消请求的响应排空且待处理队列为空时，才开始空闲计时；新请求取消计时并复用运行中的 Worker。到期仅在无活动/待处理请求时发送正常 `shutdown`，有界等待后回收进程。Worker 停止期间的新请求须待其完全退出后再启动，保持同一时刻至多一个 Worker。
+- 空闲退出是预期状态转移，不是故障；不得消耗故障恢复预算或使任务失败。故障、启动失败与请求超时仍沿用有界恢复语义。空闲退出完成与应用最终 `shutdown()` 完成必须可区分，避免 `AppController` 提前结束 Qt 事件循环。新一轮 Worker 启动时须清理上轮 IPC 缓冲与计时状态，过期结果仍按 task ID 丢弃。
+- 空闲阈值允许调整；5 分钟是待实测的默认候选值。配置的存储位置、合法范围、无效值处理、修改后生效时机及是否提供设置界面，在实施 SPEC 中决定。它与 OCR 行分数提示阈值 `T_review` 分开。不得把候选值或预计内存节省写成已验证指标。
+- 这项变更不改 OCR IPC 消息格式、`OCRResult`、截图本地处理、外发确认、后端 API 或截图历史存储。详见 [ADR 0003](adr/0003-ocr-idle-lifecycle.md)；现有 Phase 01/02 常驻 Worker 报告记录的是旧实现证据。
 
 ## 9. 仓库目录映射
 
@@ -232,7 +255,7 @@ docs/
 ```text
 .
   kanshan_pet/               # 客户端；__main__.py 启动入口，app.py 最小 PySide6 应用
-  server/kanshan_api/        # FastAPI 服务端包骨架，目前没有问答端点
+  server/kanshan_api/        # FastAPI 问答 API、契约和知乎 Agent 适配器
   server/pyproject.toml      # 服务端依赖声明
   tests/                     # pytest 测试
   docs/                      # 架构、技术路线和文档索引
@@ -241,7 +264,7 @@ docs/
   .python-version            # uv 使用的 Python 版本
 ```
 
-后续按需在客户端包中增加 `application/`、`domain/`、`ui/`、`capture/`、`ocr/`、`infrastructure/` 子包；服务端按需增加路由、契约和知乎 Agent 适配器。不要为预留而提前创建空业务模块。客户端发布配置不得把仅服务端需要的依赖打入桌面应用。服务端 ASGI 运行器尚未确定，因此当前没有可运行的问答服务入口。
+客户端/服务端目录已按当前实现建立；Uvicorn 是服务端专属 ASGI 运行器，启动方式见 `server/README.md`。不要为预留而提前创建空业务模块。客户端发布配置不得把仅服务端需要的依赖打入桌面应用。
 
 ## 10. 未决事项与最小验证实验
 
@@ -284,4 +307,4 @@ Phase 01 已执行的单屏 125% 截图、常驻 RapidOCR Worker、Qt/httpx 本�
 - 客户端只调用自有知识服务，且仅发送用户确认的最小文本；在外部接口核实前禁止真实接口调用。
 - IPC 诊断日志走 stderr，stdout 保留协议用途。
 
-详细规则以 `AGENTS.md` 为准；本文的协议字段、超时数值和实验门槛草案，不代表接口已实现或实测。
+详细规则以 `AGENTS.md` 为准。Server 问答协议和本地假服务验证状态见本章及 `docs/reports/server-answer-integration.md`；这些证据不代表知乎真实授权或真实上游调用已经验证。

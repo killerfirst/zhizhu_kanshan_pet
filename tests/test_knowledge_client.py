@@ -1,0 +1,248 @@
+import asyncio
+import json
+import threading
+from uuid import uuid4
+
+import httpx
+from kanshan_pet.domain.question import QuestionContext
+from kanshan_pet.infrastructure.knowledge_client import KnowledgeClient
+from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtTest import QSignalSpy
+
+
+def _context():
+    return QuestionContext(source_task_id=uuid4(), text="synthetic confirmed question")
+
+
+def _wait(spy, signal):
+    if spy.count() > 0:
+        return True
+    loop = QEventLoop()
+    signal.connect(loop.quit)
+    QTimer.singleShot(3000, loop.quit)
+    loop.exec()
+    return spy.count() > 0
+
+
+def _finish(client, spy):
+    client.close()
+    assert _wait(spy, client.closed)
+    assert not client.is_running
+
+
+def test_knowledge_client_posts_only_confirmed_question_and_task_id(qt_app):
+    captured = {}
+
+    def handler(request):
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={"request_id": captured["body"]["request_id"], "answer": "valid answer"},
+        )
+
+    client = KnowledgeClient(
+        base_url="http://127.0.0.1:8123",
+        transport=httpx.MockTransport(handler),
+    )
+    answers = QSignalSpy(client.answer_ready)
+    failures = QSignalSpy(client.failed)
+    context = _context()
+
+    assert client.ask(context, context.source_task_id)
+    assert _wait(answers, client.answer_ready)
+    _finish(client, QSignalSpy(client.closed))
+
+    assert captured["url"] == "http://127.0.0.1:8123/v1/answers"
+    assert captured["body"] == {
+        "request_id": str(context.source_task_id),
+        "question": context.text,
+    }
+    assert set(captured["body"]) == {"request_id", "question"}
+    assert failures.count() == 0
+    assert answers.at(0)[0] == str(context.source_task_id)
+    assert answers.at(0)[1].text == "valid answer"
+
+
+def test_knowledge_client_maps_http_error_without_exposing_body(qt_app):
+    client = KnowledgeClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(502, text="sensitive provider response")
+        )
+    )
+    failures = QSignalSpy(client.failed)
+
+    client.ask(_context())
+    assert _wait(failures, client.failed)
+    _finish(client, QSignalSpy(client.closed))
+
+    error = failures.at(0)[1]
+    assert error.code == "knowledge_service_error"
+    assert "sensitive provider response" not in str(error)
+
+
+def test_knowledge_client_preserves_safe_exhausted_secrets_error(qt_app):
+    client = KnowledgeClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                502,
+                json={
+                    "error": {
+                        "code": "provider_secrets_exhausted",
+                        "message": "safe failure",
+                        "retryable": True,
+                    }
+                },
+            )
+        )
+    )
+    failures = QSignalSpy(client.failed)
+
+    assert client.ask(_context())
+    assert _wait(failures, client.failed)
+    _finish(client, QSignalSpy(client.closed))
+
+    assert failures.at(0)[1].code == "provider_secrets_exhausted"
+    assert str(failures.at(0)[1]) == "知识服务未能完成请求。"
+    assert "safe failure" not in str(failures.at(0)[1])
+
+
+def test_knowledge_client_rejects_mismatched_response_id(qt_app):
+    client = KnowledgeClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"request_id": str(uuid4()), "answer": "wrong task"}
+            )
+        )
+    )
+    failures = QSignalSpy(client.failed)
+
+    client.ask(_context())
+    assert _wait(failures, client.failed)
+    _finish(client, QSignalSpy(client.closed))
+
+    assert failures.at(0)[1].code == "invalid_service_response"
+
+
+def test_knowledge_client_maps_invalid_json_and_timeout(qt_app):
+    for transport, expected in [
+        (
+            httpx.MockTransport(lambda request: httpx.Response(200, content=b"not-json")),
+            "invalid_service_response",
+        ),
+        (
+            httpx.MockTransport(
+                lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("timeout", request=request))
+            ),
+            "knowledge_timeout",
+        ),
+    ]:
+        client = KnowledgeClient(transport=transport)
+        failures = QSignalSpy(client.failed)
+        assert client.ask(_context())
+        assert _wait(failures, client.failed)
+        _finish(client, QSignalSpy(client.closed))
+        assert failures.at(0)[1].code == expected
+
+
+def test_knowledge_client_reuses_one_worker_and_closes_it(qt_app):
+    client = KnowledgeClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"request_id": json.loads(request.content)["request_id"], "answer": "ok"},
+            )
+        )
+    )
+    answers = QSignalSpy(client.answer_ready)
+
+    first = _context()
+    second = _context()
+    assert client.ask(first)
+    assert _wait(answers, client.answer_ready)
+    worker = client.worker_identity
+    assert client.ask(second)
+    assert _wait(answers, client.answer_ready)
+    assert client.worker_identity == worker
+
+    closed = QSignalSpy(client.closed)
+    client.close()
+    assert _wait(closed, client.closed)
+    assert not client.is_running
+    assert not client.ask(_context())
+
+
+def test_knowledge_client_uses_deployment_base_url_from_environment(qt_app, monkeypatch):
+    captured = []
+    monkeypatch.setenv("KNOWLEDGE_API_BASE_URL", "https://knowledge.example.test")
+    client = KnowledgeClient(
+        transport=httpx.MockTransport(
+            lambda request: (
+                captured.append(str(request.url))
+                or httpx.Response(
+                    200,
+                    json={"request_id": json.loads(request.content)["request_id"], "answer": "ok"},
+                )
+            )
+        )
+    )
+    answers = QSignalSpy(client.answer_ready)
+
+    assert client.ask(_context())
+    assert _wait(answers, client.answer_ready)
+    _finish(client, QSignalSpy(client.closed))
+
+    assert captured == ["https://knowledge.example.test/v1/answers"]
+
+
+def test_knowledge_client_enforces_total_request_deadline(qt_app):
+    async def handler(_request):
+        await asyncio.Event().wait()
+
+    client = KnowledgeClient(
+        transport=httpx.MockTransport(handler),
+        response_timeout_seconds=0.05,
+    )
+    failures = QSignalSpy(client.failed)
+
+    assert client.ask(_context())
+    assert _wait(failures, client.failed)
+    _finish(client, QSignalSpy(client.closed))
+
+    assert failures.at(0)[1].code == "knowledge_timeout"
+
+
+def test_knowledge_client_default_deadline_covers_five_bounded_provider_attempts(qt_app):
+    client = KnowledgeClient()
+
+    assert client._response_timeout_seconds == 305.0
+
+    client.close()
+
+
+def test_knowledge_client_cancel_closes_in_flight_transport_without_late_result(qt_app):
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    async def handler(_request):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    client = KnowledgeClient(transport=httpx.MockTransport(handler))
+    context = _context()
+    answers = QSignalSpy(client.answer_ready)
+    failures = QSignalSpy(client.failed)
+
+    assert client.ask(context)
+    assert started.wait(1)
+    assert client.cancel(context.source_task_id)
+    assert cancelled.wait(1)
+
+    closed = QSignalSpy(client.closed)
+    client.close()
+    assert _wait(closed, client.closed)
+    assert answers.count() == 0
+    assert failures.count() == 0

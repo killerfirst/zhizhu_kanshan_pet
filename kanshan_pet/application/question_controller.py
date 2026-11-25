@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from kanshan_pet.application.ports import (
     CaptureCancelled,
@@ -12,8 +12,11 @@ from kanshan_pet.application.ports import (
     CaptureFailure,
 )
 from kanshan_pet.domain.question import (
+    Answer,
+    KnowledgeError,
     NoRecognizedText,
     OCRResult,
+    QuestionContext,
     QuestionContextBuilder,
     QuestionContextDraft,
 )
@@ -25,17 +28,39 @@ class QuestionController(QObject):
     review_ready = Signal(str, object)
     no_text_detected = Signal(str)
     failed = Signal(str, object)
+    capture_completed = Signal(str, object)
+    answer_ready = Signal(str, object)
+    long_wait_prompt = Signal(str)
+    long_wait_resolved = Signal(str)
 
-    def __init__(self, capture_service, ocr_service, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        capture_service,
+        ocr_service,
+        parent: QObject | None = None,
+        *,
+        knowledge_client=None,
+        long_wait_after_ms: int = 30_000,
+    ) -> None:
         super().__init__(parent)
         self._capture_service = capture_service
         self._ocr_service = ocr_service
+        self._knowledge_client = knowledge_client
         self._task_id: TaskId | None = None
         self._state = TaskState.IDLE
+        self._confirmed_context = None
         self._capture_handle = None
         self._closed = False
+        self._waiting_for_choice = False
+        self._long_wait_timer = QTimer(self)
+        self._long_wait_timer.setSingleShot(True)
+        self._long_wait_timer.setInterval(long_wait_after_ms)
+        self._long_wait_timer.timeout.connect(self._on_long_wait_timeout)
         ocr_service.result_ready.connect(self._on_ocr_result)
         ocr_service.failed.connect(self._on_ocr_failed)
+        if knowledge_client is not None:
+            knowledge_client.answer_ready.connect(self._on_knowledge_answer)
+            knowledge_client.failed.connect(self._on_knowledge_failed)
 
     @property
     def task_id(self) -> TaskId | None:
@@ -49,6 +74,7 @@ class QuestionController(QObject):
         if self._closed:
             raise RuntimeError("question controller is closed")
         self._invalidate_current()
+        self._confirmed_context = None
         task_id = uuid4()
         self._task_id = task_id
         self._set_state(TaskState.CAPTURING)
@@ -65,6 +91,42 @@ class QuestionController(QObject):
             self._capture_handle.cancel()
             self._capture_handle = None
         self._ocr_service.cancel(str(task_id))
+        if self._state is TaskState.CANCELLED and self._knowledge_client is not None:
+            self._knowledge_client.cancel(task_id)
+        return True
+
+    def continue_wait(self, task_id: TaskId) -> bool:
+        if (
+            task_id != self._task_id
+            or self._state is not TaskState.ASK_PENDING
+            or not self._waiting_for_choice
+        ):
+            return False
+        self._waiting_for_choice = False
+        self.long_wait_resolved.emit(str(task_id))
+        return True
+
+    def confirm_and_ask(self, task_id: TaskId, context: QuestionContext) -> bool:
+        retrying = self._state is TaskState.FAILED and self._confirmed_context is not None
+        if (
+            self._closed
+            or self._knowledge_client is None
+            or task_id != self._task_id
+            or context.source_task_id != task_id
+            or self._state is not TaskState.REVIEW_REQUIRED
+            and not retrying
+        ):
+            return False
+        self._confirmed_context = context
+        self._set_state(TaskState.ASK_PENDING)
+        if not self._knowledge_client.ask(context, task_id):
+            self._fail(
+                task_id,
+                KnowledgeError("client_unavailable", "知识服务暂不可用。", True),
+            )
+            return False
+        if self._state is TaskState.ASK_PENDING:
+            self._long_wait_timer.start()
         return True
 
     def shutdown(self) -> None:
@@ -75,6 +137,7 @@ class QuestionController(QObject):
             self.cancel(self._task_id)
 
     def _invalidate_current(self) -> None:
+        self._stop_long_wait()
         old_id = self._task_id
         if old_id is None or self._state.is_terminal:
             return
@@ -83,6 +146,8 @@ class QuestionController(QObject):
             self._capture_handle.cancel()
             self._capture_handle = None
         self._ocr_service.cancel(str(old_id))
+        if self._state is TaskState.ASK_PENDING and self._knowledge_client is not None:
+            self._knowledge_client.cancel(old_id)
 
     def _on_capture(self, task_id: TaskId, result: object) -> None:
         if task_id != self._task_id or self._state.is_terminal:
@@ -93,6 +158,7 @@ class QuestionController(QObject):
         elif isinstance(result, CaptureFailure):
             self._fail(task_id, result)
         elif isinstance(result, CaptureCompleted):
+            self.capture_completed.emit(str(task_id), result.frame)
             self._set_state(TaskState.OCR_PENDING)
             self._ocr_service.recognize(str(task_id), result.frame)
         else:
@@ -116,6 +182,23 @@ class QuestionController(QObject):
         if self._is_current(received_id, TaskState.OCR_PENDING):
             self._fail(self._task_id, error)
 
+    def _on_knowledge_answer(self, received_id: str, answer: Answer) -> None:
+        if not self._is_current(received_id, TaskState.ASK_PENDING):
+            return
+        if answer.task_id != self._task_id:
+            self._fail(
+                self._task_id,
+                KnowledgeError("invalid_service_response", "知识服务返回了无法识别的回答。"),
+            )
+            return
+        self._set_state(TaskState.ANSWER_READY)
+        self._confirmed_context = None
+        self.answer_ready.emit(received_id, answer)
+
+    def _on_knowledge_failed(self, received_id: str, error: object) -> None:
+        if self._is_current(received_id, TaskState.ASK_PENDING):
+            self._fail(self._task_id, error)
+
     def _is_current(self, received_id: str, required_state: TaskState) -> bool:
         return (
             self._task_id is not None
@@ -124,6 +207,8 @@ class QuestionController(QObject):
         )
 
     def _set_state(self, state: TaskState) -> None:
+        if state is not TaskState.ASK_PENDING:
+            self._stop_long_wait()
         self._state = state
         if self._task_id is not None:
             self.state_changed.emit(str(self._task_id), state)
@@ -133,3 +218,13 @@ class QuestionController(QObject):
             return
         self._set_state(TaskState.FAILED)
         self.failed.emit(str(task_id), error)
+
+    def _on_long_wait_timeout(self) -> None:
+        if self._task_id is None or self._state is not TaskState.ASK_PENDING:
+            return
+        self._waiting_for_choice = True
+        self.long_wait_prompt.emit(str(self._task_id))
+
+    def _stop_long_wait(self) -> None:
+        self._long_wait_timer.stop()
+        self._waiting_for_choice = False

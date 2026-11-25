@@ -25,7 +25,7 @@ OCR 结果是否默认要求用户确认、是否允许高置信度自动进入�
 |---|---|---|
 | 桌宠与交互 | Python + PySide6 | 透明窗口、用户交互、角色动画和界面反馈 |
 | 屏幕截图 | PySide6 + QScreen | 用户主动触发的区域截图 |
-| OCR | RapidOCR + ONNX Runtime + QProcess | 本地识别、长期运行的独立 OCR 子进程 |
+| OCR | RapidOCR + ONNX Runtime + QProcess | 本地识别、按需启动并在空闲超时后退出的独立 OCR 子进程（待实现） |
 | 问题提取与确认 | Python + Pydantic | 问题上下文组织、数据校验与确认流程 |
 | 知乎知识辅助 | FastAPI + httpx | 客户端向后端请求；后端调用知乎直答 Agent 并返回回答 |
 | 识别历史与知识库 | SQLite + FTS5 | 本地历史持久化和全文检索 |
@@ -85,7 +85,7 @@ RapidOCR --> ONNXRuntime
 - `QuestionController` 使用 OCRService 获取识别结果，不直接创建 OCR 引擎或管理子进程。
 - `OCRService` 管理 QProcess、OCR 状态、请求分发、故障恢复和退出。
 - `OCRWorker` 在独立进程中加载并复用 OCR 引擎，通过 stdin/stdout 与客户端进程通信。
-- OCR 采用常驻子进程，避免每次截图重复加载模型。具体启动时机、预热、IPC 消息格式、超时、重启预算及状态机由详细设计确定。
+- 已批准的后续变更：OCRService 在首次有效识别请求时启动 Worker，同一活跃期内复用模型；请求全部完成且队列清空后开始可调整的空闲计时，到期有界退出 Worker，下次识别再启动。该生命周期尚未实现或验证，当前代码仍在应用启动时加载模型；设计与待决配置细节见 `docs/ARCHITECTURE.md` 和 `docs/adr/0003-ocr-idle-lifecycle.md`。
 
 ### 1.5 Design Status
 
@@ -117,7 +117,7 @@ RapidOCR --> ONNXRuntime
 
 ### 2.3 OCR Process Boundary
 
-- OCRService 是 OCR 子进程管理的唯一责任方；识别请求使用常驻 Worker，不在每次截图时重新创建进程或模型。
+- OCRService 是 OCR 子进程管理的唯一责任方；按需启动后在活跃期内复用 Worker，不因每张截图重建进程或模型；仅在无活动及待处理请求且空闲超时后退出。配置值、空闲退出和故障重启须有可区分的有界语义。
 - 主进程与 OCRWorker 通过约定的 IPC 契约交换请求与结果；协议必须能区分正常响应、错误与进程状态。
 - OCRWorker 的 stdout 用于约定的协议数据；诊断日志必须与协议输出隔离，避免破坏消息解析。
 - 模型未就绪、识别失败、进程意外退出均应显式处理。禁止无限重启或无限等待。

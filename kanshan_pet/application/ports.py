@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
 
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QImage
+
+from kanshan_pet.domain.history import ScreenshotHistoryItem, ScreenshotId
 
 
 @dataclass(frozen=True)
@@ -35,3 +39,19 @@ class CaptureCancelled:
 @dataclass(frozen=True)
 class CaptureFailure:
     message: str
+
+
+class HistoryRepository(Protocol):
+    """Application port for screenshot metadata and its corresponding original."""
+
+    def save_screenshot(
+        self, image: QImage, captured_at: datetime | None = None
+    ) -> ScreenshotId: ...
+
+    def list_screenshots(self, limit: int = 100) -> tuple[ScreenshotHistoryItem, ...]: ...
+
+    def load_original(self, screenshot_id: ScreenshotId) -> QImage | None: ...
+
+    def delete_screenshot(self, screenshot_id: ScreenshotId) -> bool: ...
+
+    def close(self) -> None: ...

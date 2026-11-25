@@ -14,6 +14,8 @@ from kanshan_pet.ui.pet_window import PetWindow
 def main(argv: Sequence[str] | None = None) -> int:
     """Start one desktop pet window and run the Qt event loop."""
     application = QApplication(list(argv) if argv is not None else sys.argv)
+    application.setOrganizationName("ZhihuKanshanPet")
+    application.setApplicationName("ZhihuKanshanPet")
     application.setQuitOnLastWindowClosed(False)
     controller = AppController()
     controller.start()

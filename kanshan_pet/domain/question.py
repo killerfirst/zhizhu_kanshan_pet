@@ -71,6 +71,39 @@ class QuestionContext(QuestionContextDraft):
             raise ValueError("question context must not be empty")
         return value
 
+    @field_validator("text")
+    @classmethod
+    def enforce_service_length(cls, value: str) -> str:
+        if len(value) > 4000:
+            raise ValueError("question context must not exceed 4000 characters")
+        return value
+
+
+class Answer(BaseModel):
+    """A validated answer associated with the question task that requested it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    task_id: TaskId
+    text: str
+
+    @field_validator("text")
+    @classmethod
+    def normalize_answer(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("answer text must not be empty")
+        return value
+
+
+class KnowledgeError(Exception):
+    """Sanitized knowledge-service failure suitable for application/UI boundaries."""
+
+    def __init__(self, code: str, message: str, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+
 
 class NoRecognizedText(ValueError):
     """OCR completed without usable text; the user may type or retry."""

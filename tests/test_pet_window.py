@@ -10,7 +10,7 @@ from kanshan_pet.ui.pet_window import PetWindow
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QMouseEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QLabel
 
 
 @pytest.fixture
@@ -46,11 +46,8 @@ def test_context_menu_exposes_exit(window, qt_app):
     assert "右键" in window.toolTip()
     QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
     qt_app.processEvents()
-    menus = window.findChildren(QMenu)
-    assert len(menus) == 1
-    assert menus[0].isVisible()
-    exit_action = next(action for action in menus[0].actions() if action.text() == "退出")
-    exit_action.trigger()
+    assert window._menu.isVisible()
+    window._menu.buttons[-1].click()
     qt_app.processEvents()
     assert not window.isVisible()
 
@@ -74,13 +71,46 @@ def test_context_menu_starts_user_requested_screenshot_and_closes_controller(qt_
 
     controller = FakeController()
     pet = PetWindow(app_controller=controller)
-    actions = {action.text(): action for action in pet._menu.actions()}
+    actions = {action.text(): action for action in pet._menu.buttons}
 
-    assert "截图识别" in actions
-    actions["截图识别"].trigger()
+    assert "\u622a\u56fe\u8bc6\u522b" in actions
+    actions["\u622a\u56fe\u8bc6\u522b"].click()
     assert controller.started == 1
     pet.close()
     assert controller.closed == 1
+
+
+def test_context_menu_opens_history_window(qt_app, tmp_path):
+    class FakeHistory(QObject):
+        screenshots_listed = Signal(object)
+        original_loaded = Signal(object, object)
+        screenshot_deleted = Signal(object, bool)
+        failed = Signal(str, str)
+
+        def list_screenshots(self):
+            pass
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+
+        def __init__(self):
+            super().__init__()
+            self.history_controller = FakeHistory()
+
+        def begin_capture(self):
+            pass
+
+        def shutdown(self):
+            pass
+
+    pet = PetWindow(app_controller=FakeController())
+    pet._menu.buttons[1].click()
+    qt_app.processEvents()
+    assert pet._history_window is not None
+    assert pet._history_window.isVisible()
+    pet.close()
 
 
 def test_click_feedback_returns_to_idle(window, qt_app):
@@ -615,3 +645,191 @@ def test_close_stops_gif_and_all_window_timers(window, qt_app):
     qt_app.processEvents()
     assert not player.is_playing
     assert not any(timer.isActive() for timer in window.findChildren(QTimer))
+
+
+def test_confirmed_question_reaches_plain_answer_bubble(qt_app):
+    from kanshan_pet.domain.question import Answer, QuestionContextDraft
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+        state_changed = Signal(str, object)
+        answer_ready = Signal(str, object)
+
+        def __init__(self):
+            super().__init__()
+            self.confirmed = []
+            self.cancelled = []
+
+        def begin_capture(self):
+            pass
+
+        def confirm_question(self, context):
+            self.confirmed.append(context)
+            return True
+
+        def cancel_question(self, task_id):
+            self.cancelled.append(task_id)
+            return True
+
+        def shutdown(self):
+            pass
+
+    controller = FakeController()
+    pet = PetWindow(controller)
+    task_id = __import__("uuid").uuid4()
+    controller.review_ready.emit(
+        str(task_id), QuestionContextDraft(source_task_id=task_id, text="draft")
+    )
+    pet._question_panel.editor.setPlainText("confirmed question")
+    pet._question_panel.ask_button.click()
+
+    assert len(controller.confirmed) == 1
+    assert controller.confirmed[0].source_task_id == task_id
+    assert controller.confirmed[0].text == "confirmed question"
+    assert pet._question_panel.ask_button.isEnabled() is False
+
+    answer_text = "完整回答：" + "一段详细解释。" * 80
+    pet.show_message("回答仍在等待，是否继续？", kind="feedback")
+    controller.answer_ready.emit(str(task_id), Answer(task_id=task_id, text=answer_text))
+
+    bubble = pet.findChild(DialogueBubble)
+    assert bubble.isVisible()
+    assert bubble.message_kind == "answer"
+    assert "".join(bubble._pages) == answer_text
+    assert bubble.findChild(QLabel).text() == ""
+    assert not pet._question_panel.isVisible()
+    bubble._type_one()
+    assert bubble.findChild(QLabel).text() == "完"
+    bubble._next.click()
+    assert bubble._page_index == 0
+    assert len(bubble.findChild(QLabel).text()) > 1
+    pet.close()
+    assert not bubble.isVisible()
+    assert not bubble._typing_timer.isActive()
+
+
+def test_long_wait_prompt_reaches_pet_and_continue_choice(qt_app):
+    from uuid import uuid4
+
+    from kanshan_pet.domain.question import QuestionContextDraft
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+        long_wait_prompt = Signal(str)
+        long_wait_resolved = Signal(str)
+
+        def __init__(self):
+            super().__init__()
+            self.continued = []
+
+        def begin_capture(self):
+            pass
+
+        def continue_wait(self, task_id):
+            self.continued.append(task_id)
+            self.long_wait_resolved.emit(str(task_id))
+            return True
+
+        def cancel_question(self, _task_id):
+            return True
+
+        def shutdown(self):
+            pass
+
+    controller = FakeController()
+    pet = PetWindow(controller)
+    task_id = uuid4()
+    pet._question_panel.show_draft(QuestionContextDraft(source_task_id=task_id, text="question"))
+    pet._question_panel.set_asking(True)
+    controller.long_wait_prompt.emit(str(task_id))
+
+    bubble = pet.findChild(DialogueBubble)
+    assert bubble.message_kind == "feedback"
+    assert "仍在等待" in "".join(bubble._pages)
+    assert pet._question_panel.continue_wait_button.isVisible()
+    pet._question_panel.continue_wait_button.click()
+
+    assert controller.continued == [task_id]
+    assert not pet._question_panel.continue_wait_button.isVisible()
+    pet.close()
+
+
+def test_stop_wait_choice_cancels_active_question(qt_app):
+    from uuid import uuid4
+
+    from kanshan_pet.domain.question import QuestionContextDraft
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+        long_wait_prompt = Signal(str)
+
+        def __init__(self):
+            super().__init__()
+            self.cancelled = []
+
+        def begin_capture(self):
+            pass
+
+        def cancel_question(self, task_id):
+            self.cancelled.append(task_id)
+            return True
+
+        def shutdown(self):
+            pass
+
+    controller = FakeController()
+    pet = PetWindow(controller)
+    task_id = uuid4()
+    pet._question_panel.show_draft(QuestionContextDraft(source_task_id=task_id, text="question"))
+    pet._question_panel.set_asking(True)
+    controller.long_wait_prompt.emit(str(task_id))
+
+    pet._question_panel.stop_wait_button.click()
+
+    assert controller.cancelled == [task_id]
+    pet.close()
+
+
+def test_secret_exhaustion_is_shown_as_safe_pet_failure(qt_app):
+    from uuid import uuid4
+
+    from kanshan_pet.domain.question import KnowledgeError, QuestionContextDraft
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+
+        def begin_capture(self):
+            pass
+
+        def shutdown(self):
+            pass
+
+    controller = FakeController()
+    pet = PetWindow(controller)
+    task_id = uuid4()
+    pet._question_panel.show_draft(QuestionContextDraft(source_task_id=task_id, text="question"))
+    pet._question_panel.set_asking(True)
+
+    controller.failed.emit(
+        str(task_id),
+        KnowledgeError(
+            "provider_secrets_exhausted",
+            "知乎服务暂时无法处理请求。",
+            retryable=True,
+        ),
+    )
+
+    bubble = pet.findChild(DialogueBubble)
+    assert pet._question_panel.status_label.text() == "知乎服务暂时无法处理请求。"
+    assert bubble.message_kind == "feedback"
+    assert "synthetic" not in "".join(bubble._pages)
+    assert pet._question_panel.ask_button.isEnabled()
+    pet.close()

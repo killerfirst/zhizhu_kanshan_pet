@@ -9,7 +9,7 @@ from kanshan_pet.ui.pet_window import PetWindow
 from PySide6.QtCore import QEvent, QEventLoop, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication
 
 
 def send_mouse(window, kind, local, global_pos, button, buttons):
@@ -79,6 +79,12 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
         def setQuitOnLastWindowClosed(self, _value):
             pass
 
+        def setOrganizationName(self, _value):
+            pass
+
+        def setApplicationName(self, _value):
+            pass
+
         def exec(self):
             return 7
 
@@ -137,8 +143,7 @@ def test_real_qt_loop_supports_click_drag_and_exit(qt_app):
         )
         observed.append(window.pos() != origin)
         QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=center)
-        menu = window.findChild(QMenu)
-        menu.actions()[0].trigger()
+        window._menu.buttons[-1].click()
         observed.append(not window.isVisible())
         loop.quit()
 

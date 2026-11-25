@@ -5,17 +5,22 @@ from __future__ import annotations
 import logging
 import random
 from typing import Literal
+from uuid import UUID
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRegion
-from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
+
+from kanshan_pet.domain.question import KnowledgeError
 
 from .animation_catalog import CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
 from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
+from .pet_action_menu import PetActionMenu
 from .question_panel import QuestionPanel
+from .screenshot_history_window import ScreenshotHistoryWindow
 
 logger = logging.getLogger(__name__)
 
@@ -55,17 +60,40 @@ class PetWindow(QWidget):
         self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
         self.setToolTip("右键退出")
 
-        self._menu = QMenu(self)
+        self._menu = PetActionMenu(self)
         self._app_controller = app_controller
         self._question_panel = None
+        self._history_window = None
+        self._menu.action_triggered.connect(self._on_menu_action)
+        self._menu.set_action_enabled("\u622a\u56fe\u8bc6\u522b", app_controller is not None)
+        self._menu.set_action_enabled(
+            "\u622a\u56fe\u5386\u53f2",
+            app_controller is not None and hasattr(app_controller, "history_controller"),
+        )
         if app_controller is not None:
-            self._menu.addAction("截图识别", app_controller.begin_capture)
             self._question_panel = QuestionPanel(self)
             app_controller.review_ready.connect(self._show_question_review)
             app_controller.no_text_detected.connect(self._show_no_text_feedback)
             app_controller.failed.connect(self._show_capture_error)
+            if hasattr(app_controller, "answer_ready"):
+                app_controller.answer_ready.connect(self._show_answer)
+            if hasattr(app_controller, "state_changed"):
+                app_controller.state_changed.connect(self._show_question_state)
+            if hasattr(app_controller, "long_wait_prompt"):
+                app_controller.long_wait_prompt.connect(self._show_long_wait_prompt)
+            if hasattr(app_controller, "long_wait_resolved"):
+                app_controller.long_wait_resolved.connect(self._resolve_long_wait_prompt)
             self._question_panel.capture_requested.connect(app_controller.begin_capture)
-        self._menu.addAction("退出", self.close)
+            if hasattr(app_controller, "confirm_question"):
+                self._question_panel.ask_requested.connect(self._ask_question)
+            if hasattr(app_controller, "cancel_question"):
+                self._question_panel.cancel_requested.connect(app_controller.cancel_question)
+                self._question_panel.stop_wait_requested.connect(app_controller.cancel_question)
+            if hasattr(app_controller, "continue_wait"):
+                self._question_panel.continue_wait_requested.connect(app_controller.continue_wait)
+            history_controller = getattr(app_controller, "history_controller", None)
+            if history_controller is not None:
+                history_controller.failed.connect(self._show_history_error)
         self._bubble = DialogueBubble(self)
         self._dialogue_rng = random.Random()
         self._press_local: QPoint | None = None
@@ -152,7 +180,7 @@ class PetWindow(QWidget):
         if event.button() == Qt.MouseButton.RightButton and self.mask().contains(
             event.position().toPoint()
         ):
-            self._menu.popup(self.mapToGlobal(event.position().toPoint()))
+            self._menu.popup_at(self.mapToGlobal(event.position().toPoint()))
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
@@ -203,7 +231,63 @@ class PetWindow(QWidget):
 
     def _show_capture_error(self, _task_id, error) -> None:
         if not self._closed:
+            if isinstance(error, KnowledgeError):
+                if self._question_panel is not None:
+                    self._question_panel.show_ask_error(str(error))
+                self.show_message(str(error), kind="feedback")
+                return
             self.show_message(f"截图识别失败：{error}")
+
+    def _ask_question(self, context) -> None:
+        if self._app_controller is None:
+            return
+        if not self._app_controller.confirm_question(context) and self._question_panel is not None:
+            self._question_panel.show_ask_error("当前问题已失效，请重新审阅后再试。")
+
+    def _show_question_state(self, task_id: str, state) -> None:
+        state_value = getattr(state, "value", state)
+        if (
+            self._closed
+            or self._question_panel is None
+            or str(self._question_panel.source_task_id) != task_id
+        ):
+            return
+        if state_value == "ask_pending":
+            self._question_panel.set_asking(True)
+        elif state_value in {"review_required", "failed"}:
+            self._question_panel.set_asking(False)
+        elif state_value == "cancelled":
+            self._question_panel.mark_stopped()
+
+    def _show_long_wait_prompt(self, task_id: str) -> None:
+        if (
+            self._closed
+            or self._question_panel is None
+            or not self._question_panel.show_long_wait(task_id)
+        ):
+            return
+        self.show_message("回答仍在等待，是否继续？", kind="feedback")
+
+    def _resolve_long_wait_prompt(self, task_id: str) -> None:
+        if not self._closed and self._question_panel is not None:
+            self._question_panel.resolve_long_wait(task_id)
+
+    def _show_answer(self, task_id: str, answer) -> None:
+        if self._closed:
+            return
+        controller = getattr(self._app_controller, "question_controller", None)
+        if controller is not None and (
+            str(controller.task_id) != task_id or controller.state.value != "answer_ready"
+        ):
+            return
+        if answer.task_id != UUID(task_id):
+            return
+        if self._question_panel is not None and str(self._question_panel.source_task_id) != task_id:
+            return
+        if self._question_panel is not None:
+            self._question_panel.hide()
+        self._bubble.dismiss()
+        self.show_message(answer.text, kind="answer")
 
     def _show_no_text_feedback(self, _task_id) -> None:
         if not self._closed:
@@ -300,6 +384,8 @@ class PetWindow(QWidget):
             self._app_controller.shutdown()
         if self._question_panel is not None:
             self._question_panel.close()
+        if self._history_window is not None:
+            self._history_window.close()
         self._bubble.close()
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
@@ -308,3 +394,25 @@ class PetWindow(QWidget):
         self._visual_state = "idle"
         self._menu.hide()
         super().closeEvent(event)
+
+    def _on_menu_action(self, action: str) -> None:
+        if action == "\u9000\u51fa":
+            self.close()
+        elif action == "\u622a\u56fe\u8bc6\u522b" and self._app_controller is not None:
+            self._app_controller.begin_capture()
+        elif action == "\u622a\u56fe\u5386\u53f2" and self._app_controller is not None:
+            history = getattr(self._app_controller, "history_controller", None)
+            if history is not None:
+                if self._history_window is None:
+                    self._history_window = ScreenshotHistoryWindow(history, self)
+                else:
+                    self._history_window.refresh()
+                self._history_window.show()
+                self._history_window.raise_()
+
+    def _show_history_error(self, operation: str, message: str) -> None:
+        if not self._closed:
+            self.show_message(
+                f"\u622a\u56fe\u5386\u53f2{operation}\u5931\u8d25\uff1a{message}",
+                kind="feedback",
+            )

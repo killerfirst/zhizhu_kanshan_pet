@@ -1,0 +1,227 @@
+from uuid import uuid4
+
+from kanshan_pet.application.ports import CaptureCompleted, ImageFrame
+from kanshan_pet.application.question_controller import QuestionController
+from kanshan_pet.domain.question import Answer, OCRResult, QuestionContext
+from kanshan_pet.domain.task import TaskState
+from PySide6.QtCore import QObject, QRect, Signal
+from PySide6.QtGui import QImage
+
+
+class CaptureHandle(QObject):
+    completed = Signal(object)
+
+    def cancel(self):
+        return True
+
+
+class Capture:
+    def __init__(self):
+        self.handles = []
+
+    def capture(self):
+        handle = CaptureHandle()
+        self.handles.append(handle)
+        return handle
+
+    def shutdown(self):
+        pass
+
+
+class OCR(QObject):
+    result_ready = Signal(str, object)
+    failed = Signal(str, object)
+
+    def recognize(self, task_id, _frame):
+        pass
+
+    def cancel(self, _task_id):
+        pass
+
+
+class Knowledge(QObject):
+    answer_ready = Signal(str, object)
+    failed = Signal(str, object)
+
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+        self.cancelled = []
+
+    def ask(self, context, task_id=None):
+        self.requests.append((context, task_id))
+        return True
+
+    def cancel(self, task_id):
+        self.cancelled.append(str(task_id))
+        return True
+
+
+def _review_ready(controller, capture, ocr):
+    task_id = controller.begin_capture()
+    frame = ImageFrame(QImage(2, 2, QImage.Format.Format_RGB32), QRect(0, 0, 2, 2))
+    capture.handles[-1].completed.emit(CaptureCompleted(frame))
+    ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="recognized draft"))
+    return task_id
+
+
+def _setup(*, long_wait_after_ms=30_000):
+    capture = Capture()
+    ocr = OCR()
+    knowledge = Knowledge()
+    controller = QuestionController(
+        capture,
+        ocr,
+        knowledge_client=knowledge,
+        long_wait_after_ms=long_wait_after_ms,
+    )
+    return controller, capture, ocr, knowledge
+
+
+def test_only_current_review_task_can_be_confirmed(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+
+    assert (
+        controller.confirm_and_ask(uuid4(), QuestionContext(source_task_id=uuid4(), text="q"))
+        is False
+    )
+    task_id = _review_ready(controller, capture, ocr)
+    context = QuestionContext(source_task_id=task_id, text="  edited question  ")
+
+    assert controller.confirm_and_ask(task_id, context) is True
+    assert len(knowledge.requests) == 1
+    assert knowledge.requests[0][0].text == "edited question"
+    assert knowledge.requests[0][1] == task_id
+    assert controller.state is TaskState.ASK_PENDING
+    assert controller.confirm_and_ask(task_id, context) is False
+    assert len(knowledge.requests) == 1
+
+
+def test_current_answer_becomes_terminal_answer_ready(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    task_id = _review_ready(controller, capture, ocr)
+    context = QuestionContext(source_task_id=task_id, text="confirmed question")
+    ready = []
+    controller.answer_ready.connect(lambda received_id, answer: ready.append((received_id, answer)))
+    controller.confirm_and_ask(task_id, context)
+
+    knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="valid answer"))
+
+    assert controller.state is TaskState.ANSWER_READY
+    assert controller.state.is_terminal
+    assert ready == [(str(task_id), Answer(task_id=task_id, text="valid answer"))]
+
+
+def test_cancel_and_new_capture_discard_late_answer(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    old_task = _review_ready(controller, capture, ocr)
+    controller.confirm_and_ask(
+        old_task, QuestionContext(source_task_id=old_task, text="old question")
+    )
+
+    new_task = controller.begin_capture()
+    ready = []
+    controller.answer_ready.connect(lambda *args: ready.append(args))
+    knowledge.answer_ready.emit(str(old_task), Answer(task_id=old_task, text="stale"))
+
+    assert knowledge.cancelled == [str(old_task)]
+    assert controller.task_id == new_task
+    assert controller.state is TaskState.CAPTURING
+    assert ready == []
+
+
+def test_provider_failure_is_reported_for_current_task(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    task_id = _review_ready(controller, capture, ocr)
+    context = QuestionContext(source_task_id=task_id, text="confirmed question")
+    failures = []
+    controller.failed.connect(lambda received_id, error: failures.append((received_id, error)))
+    controller.confirm_and_ask(task_id, context)
+
+    error = RuntimeError("safe synthetic failure")
+    knowledge.failed.emit(str(task_id), error)
+
+    assert controller.state is TaskState.FAILED
+    assert failures == [(str(task_id), error)]
+
+
+def test_shutdown_cancels_in_flight_knowledge_request(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    task_id = _review_ready(controller, capture, ocr)
+    controller.confirm_and_ask(
+        task_id, QuestionContext(source_task_id=task_id, text="confirmed question")
+    )
+
+    controller.shutdown()
+
+    assert controller.state is TaskState.CANCELLED
+    assert knowledge.cancelled == [str(task_id)]
+
+
+def test_long_wait_prompts_user_once_and_continue_keeps_same_request(qt_app):
+    from PySide6.QtTest import QSignalSpy
+
+    controller, capture, ocr, knowledge = _setup(long_wait_after_ms=10)
+    task_id = _review_ready(controller, capture, ocr)
+    prompts = QSignalSpy(controller.long_wait_prompt)
+    resolved = QSignalSpy(controller.long_wait_resolved)
+    controller.confirm_and_ask(
+        task_id, QuestionContext(source_task_id=task_id, text="confirmed question")
+    )
+
+    assert prompts.wait(1000)
+    assert prompts.count() == 1
+    assert prompts.at(0) == [str(task_id)]
+    assert controller.continue_wait(task_id) is True
+    assert controller.continue_wait(task_id) is False
+
+    assert resolved.count() == 1
+    assert resolved.at(0) == [str(task_id)]
+    assert controller.state is TaskState.ASK_PENDING
+    assert len(knowledge.requests) == 1
+    assert knowledge.cancelled == []
+
+
+def test_stopping_after_long_wait_cancels_current_request(qt_app):
+    from PySide6.QtTest import QSignalSpy
+
+    controller, capture, ocr, knowledge = _setup(long_wait_after_ms=10)
+    task_id = _review_ready(controller, capture, ocr)
+    prompts = QSignalSpy(controller.long_wait_prompt)
+    controller.confirm_and_ask(
+        task_id, QuestionContext(source_task_id=task_id, text="confirmed question")
+    )
+
+    assert prompts.wait(1000)
+    assert controller.cancel(task_id) is True
+
+    assert controller.state is TaskState.CANCELLED
+    assert knowledge.cancelled == [str(task_id)]
+
+
+def test_answer_before_soft_threshold_cancels_long_wait_timer(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    task_id = _review_ready(controller, capture, ocr)
+    controller.confirm_and_ask(
+        task_id, QuestionContext(source_task_id=task_id, text="confirmed question")
+    )
+
+    knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="answer"))
+
+    assert controller.state is TaskState.ANSWER_READY
+    assert not controller._long_wait_timer.isActive()
+
+
+def test_new_capture_cancels_old_long_wait_lifecycle(qt_app):
+    controller, capture, ocr, knowledge = _setup(long_wait_after_ms=10_000)
+    old_task = _review_ready(controller, capture, ocr)
+    controller.confirm_and_ask(
+        old_task, QuestionContext(source_task_id=old_task, text="confirmed question")
+    )
+
+    new_task = controller.begin_capture()
+
+    assert new_task != old_task
+    assert not controller._long_wait_timer.isActive()
+    assert knowledge.cancelled == [str(old_task)]
+    assert controller.continue_wait(old_task) is False
