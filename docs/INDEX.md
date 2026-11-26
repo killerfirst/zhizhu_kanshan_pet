@@ -7,7 +7,7 @@
 | [TECH-STACK.md](TECH-STACK.md) | 已选技术路线与模块责任边界；部分服务能力仍待核实 | 讨论依赖、平台能力、部署与打包选择时 |
 | [../README.md](../README.md) | 仓库概览、环境准备和常用运行/检查命令 | 新成员首次进入仓库 |
 | [../CONTEXT.md](../CONTEXT.md) | 产品背景、流程术语和当前状态 | 需要理解领域语义时 |
-| [../ROADMAP.md](../ROADMAP.md) | 2026-11-26 重规划：已完成项原文保留；Phase 03 核心体验、Phase 04 装扮/菜单、Phase 05 连续性、Phase 06 交付 | 规划后续实现或检查进度时 |
+| [../ROADMAP.md](../ROADMAP.md) | 当前功能开发路线与阶段进度：问答体验、装扮与菜单、连续问答和交付 | 规划后续实现或检查进度时 |
 | [reports/pet-v0.md](reports/pet-v0.md) | Pet V0 的代码、测试、Windows 实机与性能验收证据 | 审查桌宠基础互动交付时 |
 | [reports/pet-gif.md](reports/pet-gif.md) | 三张 GIF 的接入、回归和资源验收证据 | 审查动画替换与扩展时 |
 | [reports/pet-edge-dialogue.md](reports/pet-edge-dialogue.md) | 吸附与对话实现、测试及人工验收状态 | 审查本轮桌宠交付时 |
@@ -21,9 +21,7 @@
 | [reports/server-answer-integration.md](reports/server-answer-integration.md) | 用户确认问答链路、FastAPI/知乎适配器、Uvicorn 本地 HTTP 冒烟及自动化验证证据 | 审查 Server 问答接入时 |
 | [reports/conversation-growth-rollback.md](reports/conversation-growth-rollback.md) | 用户否决本轮问答体验与成长知识工作后的代码、文档回退范围及验证结果 | 核对当前功能基线或重新设计问答体验时 |
 | [reports/PRODUCT_UX_AUDIT.md](reports/PRODUCT_UX_AUDIT.md) | 当前产品体验审计：截图理解、回答呈现、人格状态、发现引导、资源与参考项目对比（2026-11-25） | 规划体验改进、评审截图理解/回答面/人格任务时 |
-| [proposals/ROADMAP-REVISION-2026-11-25.md](proposals/ROADMAP-REVISION-2026-11-25.md) | 历史讨论；已被 `ROADMAP-UPDATE-PLAN-2026-11-25.md` 取代，不再作为路线图来源 | 追溯早期提案时 |
 | [proposals/INTENT-CARD-COMPATIBILITY.md](proposals/INTENT-CARD-COMPATIBILITY.md) | 意图建议卡 + 结构化 OCR 与现有 RapidOCR/架构/契约/测试的兼容性检查（2026-11-25） | 决定是否实施意图建议、结构化 OCR、UIA 或二次模型调用前 |
-| [proposals/ROADMAP-UPDATE-PLAN-2026-11-25.md](proposals/ROADMAP-UPDATE-PLAN-2026-11-25.md) | ROADMAP 与架构文档更新方案：文本-only、去图片、去重复、体验前置、已完成项原文保留（2026-11-26 已执行 ROADMAP/ARCHITECTURE；PRD/AGENTS 等仅方案） | 追溯本次文档更新依据时 |
 | [../.scratch/server/SPEC.md](../.scratch/server/SPEC.md) | 已批准的 Server 问答范围和验收标准 | 审查或继续 Server 问答任务时 |
 | [../.scratch/server/PLAN.md](../.scratch/server/PLAN.md) | 已批准的 Server 问答实施顺序、复用分类和测试计划 | 审查实现覆盖情况时 |
 | [../.scratch/server/REUSE.md](../.scratch/server/REUSE.md) | Server 问答组件复用、Uvicorn 许可与依赖边界 | 审查复用或分发边界时 |
