@@ -83,7 +83,8 @@ def test_real_worker_low_score_and_empty_results_remain_distinct_and_reap(qt_app
     assert len(items) >= 2
     assert min(item.score for item in items) < 0.98
     assert max(item.score for item in items) >= 0.98
-    assert low_draft.text == "\n".join(item.text for item in items)
+    assert low_draft.text == recognized.at(0)[1].structured_text
+    assert recognized.at(0)[1].text == "\n".join(item.text for item in items)
 
     capture.frame = ImageFrame(blank_image, blank_image.rect())
     empty_task = controller.begin_capture()
@@ -96,6 +97,47 @@ def test_real_worker_low_score_and_empty_results_remain_distinct_and_reap(qt_app
     assert no_text.at(0)[0] == str(empty_task)
     assert controller.state.name == "REVIEW_REQUIRED"
 
+    controller.shutdown()
+    ocr.shutdown()
+    assert stopped.wait(5000)
+
+
+def test_structured_result_crosses_qprocess_into_review_draft(qt_app, tmp_path):
+    image = QImage(16, 12, QImage.Format.Format_RGB32)
+    image.fill(0xFFFFFFFF)
+    frame = ImageFrame(image, image.rect())
+    worker = tmp_path / "structured_worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "def emit(value): print(json.dumps(value), flush=True)\n"
+        "emit({'v': 1, 'type': 'ready'})\n"
+        "for line in sys.stdin:\n"
+        " msg = json.loads(line)\n"
+        " if msg['type'] == 'shutdown': emit({'v': 1, 'type': 'stopped'}); break\n"
+        " if msg['type'] == 'recognize':\n"
+        "  emit({'v': 1, 'type': 'result', 'id': msg['id'],\n"
+        "       'text': '原始行顺序', 'structured_text': '按版式阅读的草稿',\n"
+        "       'items': [{'text': '原始行顺序', 'score': 0.88}]})\n",
+        encoding="utf-8",
+    )
+    capture = ImmediateCapture(frame)
+    ocr = OCRService(worker_program=sys.executable, worker_args=["-u", str(worker)])
+    controller = QuestionController(capture, ocr)
+    review = QSignalSpy(controller.review_ready)
+    result_ready = QSignalSpy(ocr.result_ready)
+
+    task_id = controller.begin_capture()
+
+    assert review.wait(5000)
+    assert result_ready.count() == 1
+    result = result_ready.at(0)[1]
+    assert review.at(0)[0] == str(task_id)
+    assert result.task_id == task_id
+    assert result.text == "原始行顺序"
+    assert result.items[0].score == 0.88
+    assert review.at(0)[1].text == "按版式阅读的草稿"
+
+    stopped = QSignalSpy(ocr.stopped)
     controller.shutdown()
     ocr.shutdown()
     assert stopped.wait(5000)

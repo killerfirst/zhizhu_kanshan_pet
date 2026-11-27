@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from kanshan_pet.domain.question import QuestionContextDraft
+from kanshan_pet.domain.question import OCRResult, QuestionContextBuilder, QuestionContextDraft
 from kanshan_pet.ui.question_panel import QuestionPanel
 
 
@@ -15,6 +15,23 @@ def test_question_panel_shows_and_preserves_editable_draft(qt_app):
     panel.editor.setPlainText("识别原文补充")
 
     assert panel.current_text == "识别原文补充"
+    panel.close()
+
+
+def test_question_panel_keeps_structured_ocr_draft_editable(qt_app):
+    result = OCRResult(
+        task_id=uuid4(),
+        text="原始识别行",
+        structured_text="结构化识别草稿",
+    )
+    panel = QuestionPanel()
+    panel.show_draft(QuestionContextBuilder.build(result))
+    qt_app.processEvents()
+
+    assert panel.editor.toPlainText() == "结构化识别草稿"
+    assert not panel.editor.isReadOnly()
+    panel.editor.setPlainText("用户修改后的确认文本")
+    assert panel.current_text == "用户修改后的确认文本"
     panel.close()
 
 

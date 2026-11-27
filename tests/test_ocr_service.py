@@ -83,6 +83,38 @@ def test_qprocess_worker_passes_line_scores_into_ocr_result(qt_app, tmp_path):
     assert stopped.wait(5000)
 
 
+def test_qprocess_worker_passes_optional_structured_text_into_ocr_result(qt_app, tmp_path):
+    worker = tmp_path / "structured_worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "def emit(value): print(json.dumps(value), flush=True)\n"
+        "emit({'v': 1, 'type': 'ready'})\n"
+        "for line in sys.stdin:\n"
+        " msg = json.loads(line)\n"
+        " if msg['type'] == 'shutdown': emit({'v': 1, 'type': 'stopped'}); break\n"
+        " if msg['type'] == 'recognize':\n"
+        "  emit({'v': 1, 'type': 'result', 'id': msg['id'], 'text': '原始顺序',\n"
+        "       'structured_text': '结构化顺序',\n"
+        "       'items': [{'text': '原始顺序', 'score': 0.87}]})\n",
+        encoding="utf-8",
+    )
+    service = OCRService(worker_program=sys.executable, worker_args=["-u", str(worker)])
+    task_id = "00000000-0000-0000-0000-000000000032"
+    result = QSignalSpy(service.result_ready)
+
+    assert service.recognize(task_id, _frame())
+    assert result.wait(5000)
+    received = result.at(0)[1]
+    assert str(received.task_id) == task_id
+    assert received.text == "原始顺序"
+    assert received.structured_text == "结构化顺序"
+    assert received.items[0].score == 0.87
+
+    stopped = QSignalSpy(service.stopped)
+    service.shutdown()
+    assert stopped.wait(5000)
+
+
 def test_qprocess_shutdown_is_idempotent_and_reaps_worker(qt_app, tmp_path):
     worker = _fake_worker(tmp_path)
     service = OCRService(worker_program=sys.executable, worker_args=["-u", str(worker)])

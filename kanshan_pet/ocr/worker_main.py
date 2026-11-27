@@ -18,6 +18,7 @@ from kanshan_pet.ocr.protocol import (
     decode_request,
     encode_message,
 )
+from kanshan_pet.ocr.structured_text import build_structured_text
 
 
 def _load_engine():
@@ -103,6 +104,16 @@ def run_worker(
                 if item_text:
                     items.append({"text": item_text, "score": score})
             text = "\n".join(item["text"] for item in items)
+            try:
+                structured_text = build_structured_text(
+                    text,
+                    tuple(raw_texts),
+                    getattr(result, "boxes", None),
+                )
+            except Exception as exc:
+                diagnostics.write(f"structured text generation failed: {type(exc).__name__}\n")
+                diagnostics.flush()
+                structured_text = text
             _emit(
                 protocol_stream,
                 {
@@ -110,6 +121,7 @@ def run_worker(
                     "type": "result",
                     "id": request_id,
                     "text": text,
+                    "structured_text": structured_text,
                     "items": items,
                 },
             )

@@ -38,6 +38,7 @@ class OCRResult(BaseModel):
 
     task_id: TaskId
     text: str
+    structured_text: str = ""
     items: tuple[OCRItem, ...] = ()
 
     @model_validator(mode="after")
@@ -114,7 +115,7 @@ class QuestionContextBuilder:
 
     @staticmethod
     def build(result: OCRResult) -> QuestionContextDraft:
-        text = result.text.strip()
+        text = result.structured_text.strip() or result.text.strip()
         if not text:
             raise NoRecognizedText("OCR produced no text")
         if not result.items:

@@ -198,6 +198,7 @@ class OCRService(QObject):
                 result_values = {
                     "task_id": UUID(response_id),
                     "text": message.get("text", ""),
+                    "structured_text": message.get("structured_text", ""),
                 }
                 if "items" in message:
                     result_values["items"] = message["items"]

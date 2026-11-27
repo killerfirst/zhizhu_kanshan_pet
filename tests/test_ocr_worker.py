@@ -55,6 +55,91 @@ def test_worker_loads_engine_once_and_handles_multiple_requests():
         {"text": "合成文字", "score": 0.91},
         {"text": "second line", "score": 0.78},
     ]
+    assert messages[1]["structured_text"] == messages[1]["text"]
+
+
+def test_worker_reorders_structured_text_without_changing_raw_lines_or_scores():
+    def engine(_image):
+        return SimpleNamespace(
+            txts=("bottom", "top"),
+            scores=(0.91, 0.78),
+            boxes=(
+                [[0, 30], [40, 30], [40, 45], [0, 45]],
+                [[0, 0], [40, 0], [40, 15], [0, 15]],
+            ),
+        )
+
+    frames = encode_request("ordered", PNG) + encode_message({"v": 1, "type": "shutdown"})
+    output = io.BytesIO()
+
+    exit_code = run_worker(io.BytesIO(frames), output, io.StringIO(), lambda: engine)
+
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    result = messages[1]
+    assert exit_code == 0
+    assert result["text"] == "bottom\ntop"
+    assert result["items"] == [
+        {"text": "bottom", "score": 0.91},
+        {"text": "top", "score": 0.78},
+    ]
+    assert result["structured_text"] == "top\nbottom"
+
+
+def test_worker_keeps_text_and_boxes_aligned_when_ocr_contains_blank_items():
+    def engine(_image):
+        return SimpleNamespace(
+            txts=("  ", "bottom", "top"),
+            scores=(0.1, 0.91, 0.78),
+            boxes=(
+                [[0, 60], [40, 60], [40, 75], [0, 75]],
+                [[0, 30], [40, 30], [40, 45], [0, 45]],
+                [[0, 0], [40, 0], [40, 15], [0, 15]],
+            ),
+        )
+
+    frames = encode_request("blank-item", PNG) + encode_message({"v": 1, "type": "shutdown"})
+    output = io.BytesIO()
+
+    exit_code = run_worker(io.BytesIO(frames), output, io.StringIO(), lambda: engine)
+
+    result = json.loads(output.getvalue().splitlines()[1])
+    assert exit_code == 0
+    assert result["text"] == "bottom\ntop"
+    assert result["items"] == [
+        {"text": "bottom", "score": 0.91},
+        {"text": "top", "score": 0.78},
+    ]
+    assert result["structured_text"] == "top\nbottom"
+
+
+def test_worker_structuring_exception_falls_back_and_worker_continues(monkeypatch):
+    import kanshan_pet.ocr.worker_main as worker_main
+
+    monkeypatch.setattr(
+        worker_main,
+        "build_structured_text",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("synthetic layout failure")),
+    )
+    engine = FakeEngine()
+    frames = (
+        encode_request("first", PNG)
+        + encode_request("second", PNG)
+        + encode_message({"v": 1, "type": "shutdown"})
+    )
+    output = io.BytesIO()
+    diagnostics = io.StringIO()
+
+    exit_code = run_worker(io.BytesIO(frames), output, diagnostics, lambda: engine)
+
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert exit_code == 0
+    assert [message["type"] for message in messages] == ["ready", "result", "result", "stopped"]
+    assert [message["structured_text"] for message in messages[1:3]] == [
+        "合成文字\nsecond line",
+        "合成文字\nsecond line",
+    ]
+    assert all(json.loads(line) for line in output.getvalue().decode().splitlines())
+    assert "structured text generation failed: RuntimeError" in diagnostics.getvalue()
 
 
 def test_worker_reports_bad_image_as_request_error_and_continues():

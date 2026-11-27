@@ -21,6 +21,16 @@
 | [reports/server-answer-integration.md](reports/server-answer-integration.md) | 用户确认问答链路、FastAPI/知乎适配器、Uvicorn 本地 HTTP 冒烟及自动化验证证据 | 审查 Server 问答接入时 |
 | [reports/conversation-growth-rollback.md](reports/conversation-growth-rollback.md) | 用户否决本轮问答体验与成长知识工作后的代码、文档回退范围及验证结果 | 核对当前功能基线或重新设计问答体验时 |
 | [reports/PRODUCT_UX_AUDIT.md](reports/PRODUCT_UX_AUDIT.md) | 当前产品体验审计：截图理解、回答呈现、人格状态、发现引导、资源与参考项目对比（2026-11-25） | 规划体验改进、评审截图理解/回答面/人格任务时 |
+| [design/PERSONA.md](design/PERSONA.md) | 看山问答人格、表达边界和回答内容责任（03.1 设计建议，待验收） | 设计服务端人格提示词或评审回答样例时 |
+| [design/UX-FLOW.md](design/UX-FLOW.md) | 截图问答当前流程、用户控制点、反馈和恢复设计（区分已实现与建议） | 设计意图建议、任务反馈及回答展示时 |
+| [design/ANSWER-DISPLAY.md](design/ANSWER-DISPLAY.md) | 短回答气泡/长回答卡的候选分流、视觉与操作规格（待 03.6 实现验证） | 实施回答分流/结果卡或执行 03.8 体验验收时 |
+| [../.scratch/answer_and_personality/SPEC.md](../.scratch/answer_and_personality/SPEC.md) | 03.1 回答与交互设计任务范围及验收标准 | 审查 03.1 范围或核对设计产出时 |
+| [../.scratch/answer_and_personality/REUSE.md](../.scratch/answer_and_personality/REUSE.md) | 参考 dsh-pet-indesktop 的人格、截图问答和展示设计及复用边界 | 核对 03.1 开源参考范围时 |
+| [../.scratch/answer_and_personality/REVIEW-EVIDENCE.md](../.scratch/answer_and_personality/REVIEW-EVIDENCE.md) | 03.1 设计事实基线、样本矩阵、评审限制与走查证据 | 审查人格样本、分流依据和设计验证状态时 |
+| [../.scratch/change_ocr/SPEC.md](../.scratch/change_ocr/SPEC.md) | 已批准的 03.2 结构化 OCR 范围与验收标准 | 审查 OCR 结构化文本行为与边界时 |
+| [../.scratch/change_ocr/REUSE.md](../.scratch/change_ocr/REUSE.md) | dsh-pet-indesktop OCR 阅读顺序方案的复用评估（已批准） | 审查 OCR 版式算法与第三方复用边界时 |
+| [../.scratch/change_ocr/PLAN.md](../.scratch/change_ocr/PLAN.md) | 03.2 TDD 实施顺序、模块文件和验收计划 | 审查 03.2 实施覆盖与验证步骤时 |
+| [../.scratch/change_ocr/HANDOFF.md](../.scratch/change_ocr/HANDOFF.md) | 03.2 实际改动、测试证据与人工验收结论 | 交付审查或恢复该任务时 |
 | [proposals/INTENT-CARD-COMPATIBILITY.md](proposals/INTENT-CARD-COMPATIBILITY.md) | 意图建议卡 + 结构化 OCR 与现有 RapidOCR/架构/契约/测试的兼容性检查（2026-11-25） | 决定是否实施意图建议、结构化 OCR、UIA 或二次模型调用前 |
 | [../.scratch/server/SPEC.md](../.scratch/server/SPEC.md) | 已批准的 Server 问答范围和验收标准 | 审查或继续 Server 问答任务时 |
 | [../.scratch/server/PLAN.md](../.scratch/server/PLAN.md) | 已批准的 Server 问答实施顺序、复用分类和测试计划 | 审查实现覆盖情况时 |

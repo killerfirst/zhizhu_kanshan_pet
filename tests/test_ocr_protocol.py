@@ -27,6 +27,19 @@ def test_message_round_trip_preserves_unicode_result():
     assert decode_message(encode_message(message)) == message
 
 
+def test_result_round_trip_accepts_optional_structured_text_without_protocol_upgrade():
+    message = {
+        "v": 1,
+        "type": "result",
+        "id": "task-structured",
+        "text": "原始行顺序",
+        "structured_text": "按版式排列",
+    }
+
+    assert decode_message(encode_message(message)) == message
+    assert message["v"] == 1
+
+
 def test_message_round_trip_preserves_per_line_scores():
     message = {
         "v": 1,

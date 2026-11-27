@@ -37,6 +37,37 @@ def test_question_context_builder_uses_ocr_text_as_editable_draft():
     assert draft.quality_warning == "score_unavailable"
 
 
+def test_question_context_builder_prefers_structured_text_and_keeps_original_scores():
+    result = OCRResult(
+        task_id=str(uuid4()),
+        text="原始行顺序",
+        structured_text="结构化阅读顺序",
+        items=(OCRItem(text="原始行顺序", score=0.74),),
+    )
+
+    draft = QuestionContextBuilder.build(result)
+
+    assert draft.text == "结构化阅读顺序"
+    assert draft.source_task_id == result.task_id
+    assert draft.quality_warning == "low_confidence"
+    assert result.text == "原始行顺序"
+    assert result.items[0].score == 0.74
+
+
+@pytest.mark.parametrize("structured_text", ["", " \n "])
+def test_question_context_builder_falls_back_to_original_text(structured_text):
+    result = OCRResult(task_id=str(uuid4()), text="原始 OCR 文本", structured_text=structured_text)
+
+    assert QuestionContextBuilder.build(result).text == "原始 OCR 文本"
+
+
+def test_question_context_builder_reports_no_text_when_both_views_are_empty():
+    result = OCRResult(task_id=str(uuid4()), text=" \n ", structured_text="  ")
+
+    with pytest.raises(NoRecognizedText):
+        QuestionContextBuilder.build(result)
+
+
 def test_question_context_builder_marks_low_score_without_removing_text():
     result = OCRResult(
         task_id=str(uuid4()),
