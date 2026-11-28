@@ -201,7 +201,7 @@ sequenceDiagram
 
 流程规则：取消框选不启动 OCR；空 OCR 结果进入可重试/手工输入状态，不提交空问题；提交外部请求只发生于明确确认动作；回答失败不破坏桌宠基础互动；用户点击保存才进入历史存储（如该策略获批）。
 
-### 7.1 意图确认（Phase 03，待实施）
+### 7.1 意图确认（Phase 03，03.3 已完成人工验收）
 
 - `QuestionController` 在 `REVIEW_REQUIRED` 之前只做 OCR；UI 用结构化文本和本地规则生成内容类型/意图建议，不发网络。
 - 用户选择意图或输入补充问题后，UI 组装 `QuestionContext.text`（任务 + 材料 + 补充问题），再调用现有 `confirm_and_ask`。

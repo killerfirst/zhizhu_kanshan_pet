@@ -43,6 +43,16 @@ if (-not (Test-Path $secretFile)) {
 
 每个新问题从列表第一项开始。只有上游返回 HTTP 401/403 认证失败时才尝试下一个 Secret；429 限流、其他服务错误、网络错误、超时和无效回答会立即让桌宠反馈失败。所有 Secret 都被拒绝后，桌宠显示通用失败反馈。不要在本地假服务测试以外重复发送真实请求。
 
+## 问答失败排查
+
+Uvicorn 的 `POST /v1/answers` 访问日志只显示本服务返回的 HTTP 状态；它不能单独说明知乎上游返回了什么。服务端现在额外记录 `knowledge_service_error code=... status=... retryable=...`；当上游返回未单独处理的错误状态时，还记录 `zhihu_provider_error upstream_status=...`。这些诊断行不含提问正文、Secret 或上游响应正文。修改服务端代码后须重启服务，旧日志无法补出错误代码。
+
+1. 停止旧服务，按“本地运行”命令重新启动；在另一个 PowerShell 中执行 `Invoke-RestMethod http://127.0.0.1:8000/health`。`status: ok` 只证明本地服务可用，不证明知乎凭据或上游调用可用。
+2. 如果仍需复现，只用一条无敏感信息的短问题从桌宠确认发送一次。保留同一时间附近的 `knowledge_service_error` 行；若有 `zhihu_provider_error` 行，一并记录其 `upstream_status`。不要贴配置文件、Secret、请求正文或上游响应正文，也不要为了排查连续重试真实接口。
+3. 按 `code` 处理：`provider_secrets_exhausted` 表示全部配置 Secret 收到 401/403，核对账号授权、Secret 和配置顺序，修改配置后重启服务；`provider_error` 需同时看 `upstream_status`，再按知乎官方状态/账号信息排查；`provider_unavailable` 表示网络层失败，检查本机到 `developer.zhihu.com` 的连接、代理和证书；`provider_invalid_response`/`provider_response_too_large` 表示响应不符合当前解析或 1 MiB 上限，保留状态和非敏感复现条件后评估接口兼容性；`provider_timeout`/504 表示单次上游尝试达到当前 60 秒时限，先确认服务与网络状态，再评估是否需要单独审批调整超时或调用方式。429 对应 `provider_rate_limited`，应等待额度/限流恢复，不应立即重试。
+
+一次 200 后出现 502/504 只能证明首次调用成功、后续调用失败；不能单凭访问日志认定 Secret 失效、额度耗尽或某个模型不可用。现有服务端不会对失败自动重试，也不会在非 401/403 故障时轮换 Secret。
+
 请求超过 30 秒时，桌宠会说明回答仍在等待，并允许用户选择继续或停止。继续会等待同一个请求，不会重新提交问题；停止会取消当前任务。请求最长约 305 秒，超过后显示超时失败；该等待在后台异步执行，不会阻塞桌面界面。
 
 桌面客户端默认连接 `http://127.0.0.1:8000`。远程部署时，在桌面客户端进程环境中设置 `KNOWLEDGE_API_BASE_URL` 为已部署的 HTTPS 服务地址；该变量不是密钥。服务端 Access Secret 仍只配置在服务器本地文件中。

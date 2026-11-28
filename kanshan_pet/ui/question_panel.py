@@ -1,10 +1,11 @@
-"""Modeless editor for reviewing local OCR text before any external submission."""
+"""Modeless review of local OCR text before explicit knowledge submission."""
 
 from __future__ import annotations
 
 from pydantic import ValidationError
 from PySide6.QtCore import QEvent, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from kanshan_pet.domain.intent_advice import Intent, compose_question_text, suggest_intents
 from kanshan_pet.domain.question import QuestionContext, QuestionContextDraft
 
 
@@ -27,9 +29,37 @@ class QuestionPanel(QDialog):
         super().__init__(parent)
         self.setWindowTitle("看山 — 审阅识别内容")
         self.setModal(False)
-        self.status_label = QLabel("请检查并编辑识别内容")
+        self.status_label = QLabel("请检查并编辑识别内容", self)
+        self.content_kind_label = QLabel("可能是：其他/不确定", self)
+        self.content_kind_label.setAccessibleName("本地内容类型提示")
+        self.intent_label = QLabel("想让看山做什么？可选择，也可忽略", self)
+        self.recommended_buttons = [QPushButton(self) for _ in range(3)]
+        self.remaining_buttons = [QPushButton(self) for _ in range(2)]
+        self.intent_buttons: dict[Intent, QPushButton] = {}
+        self._button_intents: dict[QPushButton, Intent] = {}
+        for button in self.recommended_buttons + self.remaining_buttons:
+            button.setCheckable(True)
+            button.setAccessibleDescription("点击选择，再次点击取消选择")
+            button.clicked.connect(
+                lambda _checked=False, source=button: self._choose_intent(
+                    self._button_intents[source]
+                )
+            )
+        self.more_button = QPushButton("更多…", self)
+        self.own_question_button = QPushButton("自己提问", self)
+        self.material_label = QLabel("识别材料（可编辑）", self)
         self.editor = QPlainTextEdit(self)
         self.editor.setPlaceholderText("识别文本会显示在这里，也可以手动输入")
+        self.supplement_label = QLabel("补充问题（可选）", self)
+        self.supplement_editor = QPlainTextEdit(self)
+        self.supplement_editor.setPlaceholderText("写下你真正想问的问题")
+        self.supplement_editor.setMaximumHeight(96)
+        self.privacy_label = QLabel(
+            "确认后仅将已审阅文本提交给本项目知识服务；不发送截图原图。", self
+        )
+        self.privacy_label.setWordWrap(True)
+        self.length_label = QLabel("", self)
+        self.length_label.setWordWrap(True)
         self.retry_button = QPushButton("重新截图", self)
         self.ask_button = QPushButton("确认并提问", self)
         self.continue_wait_button = QPushButton("继续等待", self)
@@ -37,6 +67,17 @@ class QuestionPanel(QDialog):
         self.continue_wait_button.hide()
         self.stop_wait_button.hide()
         self.close_button = QPushButton("关闭", self)
+
+        hints = QHBoxLayout()
+        for button in self.recommended_buttons:
+            hints.addWidget(button)
+        hints.addWidget(self.more_button)
+        hints.addWidget(self.own_question_button)
+        extra_hints = QHBoxLayout()
+        for button in self.remaining_buttons:
+            extra_hints.addWidget(button)
+            button.hide()
+        extra_hints.addStretch(1)
         actions = QHBoxLayout()
         actions.addWidget(self.retry_button)
         actions.addStretch(1)
@@ -48,18 +89,37 @@ class QuestionPanel(QDialog):
         wait_actions.addStretch(1)
         layout = QVBoxLayout(self)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.editor)
+        layout.addWidget(self.content_kind_label)
+        layout.addWidget(self.intent_label)
+        layout.addLayout(hints)
+        layout.addLayout(extra_hints)
+        layout.addWidget(self.material_label)
+        layout.addWidget(self.editor, 1)
+        layout.addWidget(self.supplement_label)
+        layout.addWidget(self.supplement_editor)
+        layout.addWidget(self.length_label)
+        layout.addWidget(self.privacy_label)
         layout.addLayout(actions)
         layout.addLayout(wait_actions)
+
         self.retry_button.clicked.connect(self.capture_requested)
         self.ask_button.clicked.connect(self._submit_question)
         self.continue_wait_button.clicked.connect(self._continue_wait)
         self.stop_wait_button.clicked.connect(self._stop_wait)
         self.editor.textChanged.connect(self._update_ask_enabled)
+        self.supplement_editor.textChanged.connect(self._update_ask_enabled)
+        self.more_button.clicked.connect(self._toggle_more)
+        self.own_question_button.clicked.connect(lambda: self.supplement_editor.setFocus())
         self.close_button.clicked.connect(self.close)
         self._source_task_id = None
+        self._selected_intent: Intent | None = None
         self._asking = False
+        self._more_open = False
         self.ask_button.setEnabled(False)
+        available = QApplication.primaryScreen()
+        if available is not None:
+            area = available.availableGeometry()
+            self.resize(min(600, area.width()), min(540, area.height()))
 
     @property
     def current_text(self) -> str:
@@ -71,8 +131,15 @@ class QuestionPanel(QDialog):
 
     def show_draft(self, draft: QuestionContextDraft) -> None:
         self._source_task_id = draft.source_task_id
-        self.set_asking(False)
+        self._selected_intent = None
+        self._more_open = False
+        self._refresh_more_label()
+        for button in self.remaining_buttons:
+            button.hide()
+        self.supplement_editor.clear()
         self.editor.setPlainText(draft.text)
+        self._show_advice(draft.text)
+        self.set_asking(False)
         if draft.quality_warning == "low_confidence":
             self.status_label.setText("识别分数偏低，请检查文本或重新截图。")
         elif draft.quality_warning == "score_unavailable":
@@ -85,9 +152,63 @@ class QuestionPanel(QDialog):
         self.raise_()
         self.activateWindow()
 
+    def _show_advice(self, text: str) -> None:
+        advice = suggest_intents(text)
+        self.content_kind_label.setText(f"可能是：{advice.content_kind.value}（本地提示）")
+        self.intent_buttons.clear()
+        for intent, button in zip(advice.recommended, self.recommended_buttons, strict=True):
+            self._bind_intent_button(button, intent)
+        for intent, button in zip(advice.remaining, self.remaining_buttons, strict=True):
+            self._bind_intent_button(button, intent)
+
+    def _bind_intent_button(self, button: QPushButton, intent: Intent) -> None:
+        button.setText(intent.value)
+        button.setAccessibleName(intent.value)
+        button.setChecked(False)
+        self._button_intents[button] = intent
+        self.intent_buttons[intent] = button
+
+    def _choose_intent(self, intent: Intent) -> None:
+        if self._asking:
+            return
+        self._selected_intent = None if self._selected_intent is intent else intent
+        for choice, button in self.intent_buttons.items():
+            selected = choice is self._selected_intent
+            button.setChecked(selected)
+            button.setText(f"✓ {choice.value}" if selected else choice.value)
+            button.setAccessibleName(f"已选：{choice.value}" if selected else choice.value)
+        self._refresh_more_label()
+        self._update_ask_enabled()
+
+    def _toggle_more(self) -> None:
+        self._more_open = not self._more_open
+        for button in self.remaining_buttons:
+            button.setVisible(self._more_open)
+        self._refresh_more_label()
+
+    def _refresh_more_label(self) -> None:
+        if self._more_open:
+            self.more_button.setText("收起")
+        elif (
+            self._selected_intent in self.intent_buttons
+            and self.intent_buttons[self._selected_intent] in self.remaining_buttons
+        ):
+            self.more_button.setText(f"更多（{self._selected_intent.value}）")
+        else:
+            self.more_button.setText("更多…")
+
     def set_asking(self, asking: bool) -> None:
         self._asking = asking
         self.ask_button.setText("正在提问…" if asking else "确认并提问")
+        for widget in (
+            self.editor,
+            self.supplement_editor,
+            self.more_button,
+            self.own_question_button,
+            *self.recommended_buttons,
+            *self.remaining_buttons,
+        ):
+            widget.setEnabled(not asking)
         if not asking:
             self._hide_wait_choices()
         self._update_ask_enabled()
@@ -142,19 +263,30 @@ class QuestionPanel(QDialog):
         self._cancel_active_task()
         super().reject()
 
+    def _composed_text(self) -> str:
+        return compose_question_text(
+            self.current_text, self._selected_intent, self.supplement_editor.toPlainText()
+        )
+
     def _update_ask_enabled(self) -> None:
-        text = self.current_text.strip()
-        self.ask_button.setEnabled(
-            self._source_task_id is not None and not self._asking and 0 < len(text) <= 4000
+        text = self._composed_text()
+        valid = bool(text) and len(text) <= 4000
+        self.ask_button.setEnabled(self._source_task_id is not None and not self._asking and valid)
+        self.length_label.setText(
+            f"当前文本 {len(text)} / 4000 字；请缩短识别材料或补充问题，或重新截图。"
+            if len(text) > 4000
+            else ""
         )
 
     def _submit_question(self) -> None:
         if self._source_task_id is None or self._asking:
             return
         try:
-            context = QuestionContext(source_task_id=self._source_task_id, text=self.current_text)
+            context = QuestionContext(
+                source_task_id=self._source_task_id, text=self._composed_text()
+            )
         except ValidationError:
-            self.show_ask_error("问题不能为空，且不能超过 4000 个字符。")
+            self.show_ask_error("问题不能为空，且不能超过 4000 个字符；请缩短文本后重试。")
             return
         self.set_asking(True)
         self.ask_requested.emit(context)

@@ -710,6 +710,60 @@ def test_confirmed_question_reaches_plain_answer_bubble(qt_app):
     assert not bubble._typing_timer.isActive()
 
 
+def test_review_advice_reaches_existing_confirmation_only_after_click(qt_app):
+    from uuid import uuid4
+
+    from kanshan_pet.domain.intent_advice import Intent
+    from kanshan_pet.domain.question import QuestionContextDraft
+
+    class FakeController(QObject):
+        review_ready = Signal(str, object)
+        no_text_detected = Signal(str)
+        failed = Signal(str, object)
+        state_changed = Signal(str, object)
+        answer_ready = Signal(str, object)
+
+        def __init__(self):
+            super().__init__()
+            self.confirmed = []
+            self.cancelled = []
+
+        def begin_capture(self):
+            pass
+
+        def confirm_question(self, context):
+            self.confirmed.append(context)
+            return True
+
+        def cancel_question(self, task_id):
+            self.cancelled.append(task_id)
+            return True
+
+        def shutdown(self):
+            pass
+
+    controller = FakeController()
+    pet = PetWindow(controller)
+    task_id = uuid4()
+    controller.review_ready.emit(
+        str(task_id), QuestionContextDraft(source_task_id=task_id, text="OCR 材料")
+    )
+    panel = pet._question_panel
+    panel.more_button.click()
+    panel.intent_buttons[Intent.SUMMARIZE].click()
+    panel.editor.setPlainText("已审阅材料")
+    panel.supplement_editor.setPlainText("主要结论是什么？")
+    assert controller.confirmed == []
+    panel.ask_button.click()
+    assert len(controller.confirmed) == 1
+    assert controller.confirmed[0].text == (
+        "任务：总结\n识别材料：\n已审阅材料\n补充问题：\n主要结论是什么？"
+    )
+    panel.ask_button.click()
+    assert len(controller.confirmed) == 1
+    pet.close()
+
+
 def test_long_wait_prompt_reaches_pet_and_continue_choice(qt_app):
     from uuid import uuid4
 

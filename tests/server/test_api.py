@@ -86,24 +86,27 @@ def test_overlong_question_does_not_call_adapter():
     assert adapter.requests == []
 
 
-def test_provider_errors_use_safe_stable_response():
+def test_provider_errors_use_safe_stable_response(caplog):
     adapter = FakeAdapter(
         error=KnowledgeServiceError(
-            "provider_error", "safe message", status_code=502, retryable=False
+            "provider_error", "safe message private-token", status_code=502, retryable=False
         )
     )
 
     response = _post(
         create_app(adapter=adapter),
-        {"request_id": str(uuid4()), "question": "question"},
+        {"request_id": str(uuid4()), "question": "private-question"},
     )
 
     assert response.status_code == 502
     assert response.json()["error"] == {
         "code": "provider_error",
-        "message": "safe message",
+        "message": "safe message private-token",
         "retryable": False,
     }
+    assert "knowledge_service_error code=provider_error status=502 retryable=False" in caplog.text
+    assert "private-question" not in caplog.text
+    assert "private-token" not in caplog.text
     assert adapter.closed
 
 

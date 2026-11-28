@@ -2,10 +2,11 @@
 
 | 文档 | 用途 | 何时阅读 |
 |---|---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Phase 00 详细架构 + 2026-11-26 Phase 03/04 体验、意图、回答卡、动画/装扮 planned 约束；未实现项标注待实施 | 实施核心模块前及处理未决选择时 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Phase 00 详细架构与 Phase 03/04 约束；03.3 意图确认已完成人工验收，其余未实现项仍按文内状态标注 | 实施核心模块前及处理未决选择时 |
 | [PRD.md](PRD.md) | 产品目标及获批需求；含边缘吸附、角色对话、OCR 质量反馈和待实施的 OCR 空闲释放要求 | 评估产品范围或新增需求时 |
 | [TECH-STACK.md](TECH-STACK.md) | 已选技术路线与模块责任边界；部分服务能力仍待核实 | 讨论依赖、平台能力、部署与打包选择时 |
 | [../README.md](../README.md) | 仓库概览、环境准备和常用运行/检查命令 | 新成员首次进入仓库 |
+| [../server/README.md](../server/README.md) | 服务端启动、Secret 配置与问答失败诊断代码的排查步骤 | 运行知识服务或处理 502/504 时 |
 | [../CONTEXT.md](../CONTEXT.md) | 产品背景、流程术语和当前状态 | 需要理解领域语义时 |
 | [../ROADMAP.md](../ROADMAP.md) | 当前功能开发路线与阶段进度：问答体验、装扮与菜单、连续问答和交付 | 规划后续实现或检查进度时 |
 | [reports/pet-v0.md](reports/pet-v0.md) | Pet V0 的代码、测试、Windows 实机与性能验收证据 | 审查桌宠基础互动交付时 |

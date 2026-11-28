@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from kanshan_pet.application.ports import CaptureCompleted, ImageFrame
 from kanshan_pet.application.question_controller import QuestionController
+from kanshan_pet.domain.intent_advice import Intent, compose_question_text
 from kanshan_pet.domain.question import Answer, OCRResult, QuestionContext
 from kanshan_pet.domain.task import TaskState
 from PySide6.QtCore import QObject, QRect, Signal
@@ -143,6 +144,35 @@ def test_provider_failure_is_reported_for_current_task(qt_app):
 
     assert controller.state is TaskState.FAILED
     assert failures == [(str(task_id), error)]
+
+
+def test_failed_review_can_retry_with_newly_composed_text_and_reject_late_answer(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    task_id = _review_ready(controller, capture, ocr)
+    first = QuestionContext(
+        source_task_id=task_id,
+        text=compose_question_text("原材料", Intent.EXPLAIN, "第一个问题"),
+    )
+    assert knowledge.requests == []
+    assert controller.confirm_and_ask(task_id, first)
+    knowledge.failed.emit(str(task_id), RuntimeError("synthetic failure"))
+    assert controller.state is TaskState.FAILED
+
+    retried = QuestionContext(
+        source_task_id=task_id,
+        text=compose_question_text("已修改材料", Intent.CHECK, "第二个问题"),
+    )
+    assert controller.confirm_and_ask(task_id, retried)
+    assert [context.text for context, _ in knowledge.requests] == [first.text, retried.text]
+    assert not controller.confirm_and_ask(task_id, retried)
+    assert len(knowledge.requests) == 2
+
+    new_task = controller.begin_capture()
+    ready = []
+    controller.answer_ready.connect(lambda *args: ready.append(args))
+    knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="stale"))
+    assert controller.task_id == new_task
+    assert ready == []
 
 
 def test_shutdown_cancels_in_flight_knowledge_request(qt_app):

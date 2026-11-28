@@ -105,7 +105,7 @@ def test_provider_rejects_malformed_or_empty_answer(payload):
     ],
 )
 def test_provider_maps_http_errors_without_leaking_body(
-    status_code, expected_code, expected_status
+    status_code, expected_code, expected_status, caplog
 ):
     adapter = ZhihuAgentAdapter(
         access_secrets=("synthetic-secret",),
@@ -123,6 +123,10 @@ def test_provider_maps_http_errors_without_leaking_body(
     assert raised.value.status_code == expected_status
     assert "sensitive upstream body" not in raised.value.message
     assert "synthetic-secret" not in raised.value.message
+    if status_code == 503:
+        assert "zhihu_provider_error upstream_status=503" in caplog.text
+        assert "sensitive upstream body" not in caplog.text
+        assert "synthetic-secret" not in caplog.text
 
 
 def test_provider_maps_timeout_and_never_retries():

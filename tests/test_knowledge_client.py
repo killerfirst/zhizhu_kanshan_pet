@@ -4,6 +4,7 @@ import threading
 from uuid import uuid4
 
 import httpx
+from kanshan_pet.domain.intent_advice import Intent, compose_question_text
 from kanshan_pet.domain.question import QuestionContext
 from kanshan_pet.infrastructure.knowledge_client import KnowledgeClient
 from PySide6.QtCore import QEventLoop, QTimer
@@ -62,6 +63,29 @@ def test_knowledge_client_posts_only_confirmed_question_and_task_id(qt_app):
     assert failures.count() == 0
     assert answers.at(0)[0] == str(context.source_task_id)
     assert answers.at(0)[1].text == "valid answer"
+
+
+def test_composed_review_keeps_v1_text_only_payload(qt_app):
+    captured = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        captured.append(body)
+        return httpx.Response(200, json={"request_id": body["request_id"], "answer": "ok"})
+
+    client = KnowledgeClient(
+        base_url="http://127.0.0.1:8123", transport=httpx.MockTransport(handler)
+    )
+    context = QuestionContext(
+        source_task_id=uuid4(),
+        text=compose_question_text("已审阅材料", Intent.EXPLAIN, "为什么？"),
+    )
+    answers = QSignalSpy(client.answer_ready)
+    assert captured == []
+    assert client.ask(context, context.source_task_id)
+    assert _wait(answers, client.answer_ready)
+    _finish(client, QSignalSpy(client.closed))
+    assert captured == [{"request_id": str(context.source_task_id), "question": context.text}]
 
 
 def test_knowledge_client_maps_http_error_without_exposing_body(qt_app):

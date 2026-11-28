@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from dataclasses import dataclass
 from uuid import UUID
@@ -16,6 +17,7 @@ from ..prompt import build_provider_prompt
 ZHIHU_AGENT_URL = "https://developer.zhihu.com/v1/chat/completions"
 DEFAULT_MODEL = "zhida-thinking-1p5"
 MAX_RESPONSE_BYTES = 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,10 @@ class ZhihuAgentAdapter:
                                 "provider_rate_limited", "知乎服务当前请求受限。", 429, True
                             )
                         if response.is_error:
+                            logger.warning(
+                                "zhihu_provider_error upstream_status=%s",
+                                response.status_code,
+                            )
                             raise KnowledgeServiceError(
                                 "provider_error", "知乎服务暂时无法处理请求。", 502, False
                             )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,8 @@ from .contracts import AnswerRequest, AnswerResponse, ErrorResponse
 from .errors import KnowledgeServiceError
 from .provider.secret_store import SecretStore
 from .provider.zhihu_agent import ZhihuAgentAdapter
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(adapter: ZhihuAgentAdapter | None = None) -> FastAPI:
@@ -34,6 +37,12 @@ def create_app(adapter: ZhihuAgentAdapter | None = None) -> FastAPI:
     async def knowledge_error_handler(
         _request: Request, exc: KnowledgeServiceError
     ) -> JSONResponse:
+        logger.warning(
+            "knowledge_service_error code=%s status=%s retryable=%s",
+            exc.code,
+            exc.status_code,
+            exc.retryable,
+        )
         body = ErrorResponse(
             error={"code": exc.code, "message": exc.message, "retryable": exc.retryable}
         )
