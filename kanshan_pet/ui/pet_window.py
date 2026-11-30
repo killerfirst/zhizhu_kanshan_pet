@@ -11,7 +11,9 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
+from kanshan_pet.domain.animation_state import animation_for_task
 from kanshan_pet.domain.question import KnowledgeError
+from kanshan_pet.domain.task import TaskState
 
 from .animation_catalog import CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
@@ -101,6 +103,7 @@ class PetWindow(QWidget):
         self._dragging = False
         self._closed = False
         self._visual_state = "idle"
+        self._terminal_reaction_played: tuple[str, TaskState] | None = None
         self._variant_indices: dict[str, int] = {}
         self._idle_action_index = 0
         self._idle_action_timer = QTimer(self)
@@ -196,7 +199,7 @@ class PetWindow(QWidget):
                             self.pos(), self.size(), screen.availableGeometry(), areas
                         )
                     )
-                self._play_state("idle")
+                self._restore_task_animation()
                 self._show_local_line("drag_release")
                 event.accept()
                 return
@@ -211,7 +214,8 @@ class PetWindow(QWidget):
         self,
         text: str,
         *,
-        kind: Literal["interaction", "answer", "feedback"] = "interaction",
+        kind: Literal["interaction", "answer", "feedback", "status"] = "interaction",
+        task_id: str | None = None,
     ) -> None:
         """Display local plain text; answer task validation belongs to the app layer."""
         if self._closed or not text.strip():
@@ -223,20 +227,20 @@ class PetWindow(QWidget):
         )
         if screen is not None:
             self._bubble.reposition(self.geometry(), screen.availableGeometry())
-        self._bubble.show_message(text, kind=kind)
+        self._bubble.show_message(text, kind=kind, task_id=task_id)
 
-    def _show_question_review(self, _task_id, draft) -> None:
-        if not self._closed and self._question_panel is not None:
+    def _show_question_review(self, task_id, draft) -> None:
+        if not self._closed and self._is_current_task(task_id) and self._question_panel is not None:
             self._question_panel.show_draft(draft)
 
-    def _show_capture_error(self, _task_id, error) -> None:
-        if not self._closed:
+    def _show_capture_error(self, task_id, error) -> None:
+        if not self._closed and self._is_current_task(task_id):
             if isinstance(error, KnowledgeError):
                 if self._question_panel is not None:
                     self._question_panel.show_ask_error(str(error))
-                self.show_message(str(error), kind="feedback")
+                self.show_message(str(error), kind="feedback", task_id=task_id)
                 return
-            self.show_message(f"截图识别失败：{error}")
+            self.show_message(f"截图识别失败：{error}", kind="feedback", task_id=task_id)
 
     def _ask_question(self, context) -> None:
         if self._app_controller is None:
@@ -246,6 +250,37 @@ class PetWindow(QWidget):
 
     def _show_question_state(self, task_id: str, state) -> None:
         state_value = getattr(state, "value", state)
+        controller = getattr(self._app_controller, "question_controller", None)
+        if not self._is_current_task(task_id) or (
+            controller is not None and controller.state != state
+        ):
+            return
+        if self._closed:
+            return
+        if state_value not in {"answer_ready", "failed"}:
+            self._terminal_reaction_played = None
+        if state_value == "capturing":
+            if self._question_panel is not None and self._question_panel.source_task_id is not None:
+                self._question_panel.mark_stopped()
+                self._question_panel.hide()
+            if self._bubble.message_task_id != task_id:
+                self._bubble.dismiss()
+            self.show_message("请选择截图区域", kind="status", task_id=task_id)
+        elif state_value == "ocr_pending":
+            self.show_message("正在本地识别…", kind="status", task_id=task_id)
+        elif state_value == "review_required":
+            self.show_message("请检查识别内容，再确认提问。", kind="status", task_id=task_id)
+        elif state_value == "ask_pending":
+            self._bubble.dismiss_task(task_id)
+            self.show_message("正在寻找答案…", kind="status", task_id=task_id)
+        elif state_value in {"answer_ready", "cancelled", "failed"}:
+            self._bubble.dismiss_task(task_id)
+        if (
+            not self._closed
+            and controller is not None
+            and self._visual_state not in {"clicked", "dragging"}
+        ):
+            self._restore_task_animation()
         if (
             self._closed
             or self._question_panel is None
@@ -262,15 +297,22 @@ class PetWindow(QWidget):
     def _show_long_wait_prompt(self, task_id: str) -> None:
         if (
             self._closed
+            or not self._is_current_task(task_id)
             or self._question_panel is None
             or not self._question_panel.show_long_wait(task_id)
         ):
             return
-        self.show_message("回答仍在等待，是否继续？", kind="feedback")
+        self.show_message("回答仍在等待，是否继续？", kind="feedback", task_id=task_id)
 
     def _resolve_long_wait_prompt(self, task_id: str) -> None:
-        if not self._closed and self._question_panel is not None:
+        if not self._closed and self._is_current_task(task_id) and self._question_panel is not None:
+            controller = getattr(self._app_controller, "question_controller", None)
+            if controller is not None and controller.state != TaskState.ASK_PENDING:
+                return
             self._question_panel.resolve_long_wait(task_id)
+            if self._bubble.message_kind == "feedback" and self._bubble.dismiss_task(task_id):
+                if controller is not None:
+                    self.show_message("正在寻找答案…", kind="status", task_id=task_id)
 
     def _show_answer(self, task_id: str, answer) -> None:
         if self._closed:
@@ -287,12 +329,12 @@ class PetWindow(QWidget):
         if self._question_panel is not None:
             self._question_panel.hide()
         self._bubble.dismiss()
-        self.show_message(answer.text, kind="answer")
+        self.show_message(answer.text, kind="answer", task_id=task_id)
 
-    def _show_no_text_feedback(self, _task_id) -> None:
-        if not self._closed:
+    def _show_no_text_feedback(self, task_id) -> None:
+        if not self._closed and self._is_current_task(task_id):
             line = choose_feedback_line("ocr_no_text", self._dialogue_rng)
-            self.show_message(line, kind="feedback")
+            self.show_message(line, kind="feedback", task_id=task_id)
 
     def _show_local_line(self, event: Literal["click", "drag_release"]) -> None:
         if self._bubble.message_kind == "answer":
@@ -317,13 +359,20 @@ class PetWindow(QWidget):
             return
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
+        if self._catalog is not None and state not in self._catalog.animations:
+            state = "idle"
         self._visual_state = state
         if self._catalog is not None:
             choices = (self._catalog.animations[state],) + self._catalog.variants.get(state, ())
             index = self._variant_indices.get(state, 0)
             self._variant_indices[state] = index + 1
             self._player.play(state, choices[index % len(choices)])
-            if self._catalog is not None and state == "idle" and self._catalog.idle_actions:
+            if (
+                self._catalog is not None
+                and state == "idle"
+                and self._catalog.idle_actions
+                and self._task_is_idle()
+            ):
                 self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
         else:
             self.update()
@@ -331,7 +380,12 @@ class PetWindow(QWidget):
                 self._placeholder_timer.start()
 
     def _play_idle_action(self) -> None:
-        if self._closed or self._catalog is None or self._visual_state != "idle":
+        if (
+            self._closed
+            or self._catalog is None
+            or self._visual_state != "idle"
+            or not self._task_is_idle()
+        ):
             return
         if self._press_local is not None:
             self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
@@ -350,6 +404,8 @@ class PetWindow(QWidget):
 
     def _on_animation_finished(self, name: str) -> None:
         if not self._closed and name in ("clicked", "idle_action") and self._visual_state == name:
+            self._restore_task_animation()
+        elif not self._closed and name in ("answering", "error") and self._visual_state == name:
             self._play_state("idle")
 
     def _on_animation_failed(self, name: str) -> None:
@@ -365,6 +421,25 @@ class PetWindow(QWidget):
         else:
             self._play_state("idle")
 
+    def _task_is_idle(self) -> bool:
+        controller = getattr(self._app_controller, "question_controller", None)
+        return controller is None or controller.state == TaskState.IDLE
+
+    def _is_current_task(self, task_id: str) -> bool:
+        controller = getattr(self._app_controller, "question_controller", None)
+        return controller is None or str(controller.task_id) == task_id
+
+    def _restore_task_animation(self) -> None:
+        controller = getattr(self._app_controller, "question_controller", None)
+        state = controller.state if controller is not None else TaskState.IDLE
+        if state in {TaskState.ANSWER_READY, TaskState.FAILED}:
+            reaction = (str(controller.task_id), state)
+            if self._terminal_reaction_played == reaction:
+                self._play_state("idle")
+                return
+            self._terminal_reaction_played = reaction
+        self._play_state(animation_for_task(state))
+
     def _clear_press(self) -> None:
         self._press_local = None
         self._press_global = None
@@ -375,7 +450,7 @@ class PetWindow(QWidget):
             if self._press_local is not None:
                 self._clear_press()
                 if self._visual_state == "dragging":
-                    self._play_state("idle")
+                    self._restore_task_animation()
         return super().event(event)
 
     def closeEvent(self, event) -> None:

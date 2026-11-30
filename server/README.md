@@ -45,6 +45,8 @@ if (-not (Test-Path $secretFile)) {
 
 ## 问答失败排查
 
+若桌宠显示“知识服务暂不可用。”，先检查客户端到本项目后端的连接，而不是据此判断知乎上游故障。在 Windows 上，系统代理可能把 `http://127.0.0.1:8000` 的请求送往代理：PowerShell 的 `/health` 正常，但 Python `httpx` 默认请求得到 502。当前客户端对 `127.0.0.1`、`localhost`、`::1` 的本地 HTTP 地址绕过环境代理；配置远程 HTTPS 服务时仍沿用系统代理。修改客户端代码后要退出并重新启动桌宠。如使用旧版客户端，可在启动它的 PowerShell 中先执行 `$env:NO_PROXY = '127.0.0.1,localhost,::1'`。这条临时设置仅影响当前 PowerShell 及从中启动的进程。
+
 Uvicorn 的 `POST /v1/answers` 访问日志只显示本服务返回的 HTTP 状态；它不能单独说明知乎上游返回了什么。服务端现在额外记录 `knowledge_service_error code=... status=... retryable=...`；当上游返回未单独处理的错误状态时，还记录 `zhihu_provider_error upstream_status=...`。这些诊断行不含提问正文、Secret 或上游响应正文。修改服务端代码后须重启服务，旧日志无法补出错误代码。
 
 1. 停止旧服务，按“本地运行”命令重新启动；在另一个 PowerShell 中执行 `Invoke-RestMethod http://127.0.0.1:8000/health`。`status: ok` 只证明本地服务可用，不证明知乎凭据或上游调用可用。

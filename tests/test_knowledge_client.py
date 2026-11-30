@@ -1,11 +1,13 @@
 import asyncio
 import json
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
 import httpx
 from kanshan_pet.domain.intent_advice import Intent, compose_question_text
 from kanshan_pet.domain.question import QuestionContext
+from kanshan_pet.infrastructure import knowledge_client as knowledge_module
 from kanshan_pet.infrastructure.knowledge_client import KnowledgeClient
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QSignalSpy
@@ -217,6 +219,72 @@ def test_knowledge_client_uses_deployment_base_url_from_environment(qt_app, monk
     _finish(client, QSignalSpy(client.closed))
 
     assert captured == ["https://knowledge.example.test/v1/answers"]
+
+
+def test_knowledge_client_bypasses_environment_proxy_only_for_local_http(qt_app, monkeypatch):
+    original_client = httpx.AsyncClient
+    observed = []
+
+    def capture_client(*args, **kwargs):
+        observed.append(kwargs.get("trust_env", True))
+        return original_client(*args, **kwargs)
+
+    monkeypatch.setattr(knowledge_module.httpx, "AsyncClient", capture_client)
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            json={"request_id": json.loads(request.content)["request_id"], "answer": "ok"},
+        )
+    )
+    for base_url in (
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://[::1]:8000",
+        "https://knowledge.example.test",
+    ):
+        client = KnowledgeClient(base_url=base_url, transport=transport)
+        answers = QSignalSpy(client.answer_ready)
+        assert client.ask(_context())
+        assert _wait(answers, client.answer_ready)
+        _finish(client, QSignalSpy(client.closed))
+
+    assert observed == [False, False, False, True]
+
+
+def test_knowledge_client_reaches_loopback_service_with_proxy_configured(qt_app, monkeypatch):
+    class AnswerHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            payload = json.dumps({"request_id": body["request_id"], "answer": "local answer"})
+            encoded = payload.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def log_message(self, _format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), AnswerHandler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    client = KnowledgeClient(base_url=f"http://127.0.0.1:{server.server_port}")
+    try:
+        answers = QSignalSpy(client.answer_ready)
+        failures = QSignalSpy(client.failed)
+        assert client.ask(_context())
+        assert _wait(answers, client.answer_ready)
+        assert answers.at(0)[1].text == "local answer"
+        assert failures.count() == 0
+    finally:
+        _finish(client, QSignalSpy(client.closed))
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        assert not thread.is_alive()
 
 
 def test_knowledge_client_enforces_total_request_deadline(qt_app):

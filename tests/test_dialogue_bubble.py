@@ -122,3 +122,27 @@ def test_local_single_page_auto_hides_after_typing(qt_app):
         assert not bubble.isVisible()
     finally:
         bubble.close()
+
+
+def test_status_priority_and_task_owned_cleanup(qt_app):
+    bubble = make_bubble(qt_app)
+    try:
+        bubble.show_message("日常", kind="interaction")
+        bubble.show_message("识别中", kind="status", task_id="a")
+        assert bubble.message_kind == "status"
+        assert bubble.message_task_id == "a"
+        bubble.show_message("点我", kind="interaction")
+        assert bubble._pages == ("识别中",)
+        bubble.show_message("等待选择", kind="feedback", task_id="a")
+        bubble.show_message("思考中", kind="status", task_id="a")
+        assert bubble._pages == ("等待选择",)
+        assert not bubble.dismiss_task("b")
+        assert bubble.dismiss_task("a")
+        assert not bubble.isVisible()
+        assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+        bubble.show_message("新答案", kind="answer")
+        bubble.show_message("旧进度", kind="status", task_id="a")
+        assert bubble._pages == ("新答案",)
+        assert not bubble.dismiss_task("a")
+    finally:
+        bubble.close()

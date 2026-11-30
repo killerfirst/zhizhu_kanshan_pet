@@ -1,8 +1,11 @@
 """Public Qt behavior of the GIF desktop pet."""
 
 import shutil
+from dataclasses import replace
+from uuid import uuid4
 
 import pytest
+from kanshan_pet.domain.task import TaskState
 from kanshan_pet.ui.animation_catalog import load_catalog
 from kanshan_pet.ui.animation_player import AnimationPlayer
 from kanshan_pet.ui.dialogue_bubble import DialogueBubble
@@ -148,6 +151,296 @@ def test_non_character_or_right_click_does_not_trigger_feedback(window, qt_app):
 def send_mouse(window, kind, local, global_pos, button, buttons):
     event = QMouseEvent(kind, QPointF(local), QPointF(global_pos), button, buttons, Qt.NoModifier)
     QApplication.sendEvent(window, event)
+
+
+class StatefulController(QObject):
+    review_ready = Signal(str, object)
+    no_text_detected = Signal(str)
+    failed = Signal(str, object)
+    state_changed = Signal(str, object)
+
+    def __init__(self):
+        super().__init__()
+        self.question_controller = self
+        self.task_id = None
+        self.state = TaskState.IDLE
+
+    def begin_capture(self):
+        self.change(TaskState.CAPTURING, uuid4())
+
+    def change(self, state, task_id=None):
+        self.task_id = task_id or self.task_id
+        self.state = state
+        self.state_changed.emit(str(self.task_id), state)
+
+    def shutdown(self):
+        pass
+
+
+def test_task_action_uses_current_controller_even_before_review_panel(qt_app, monkeypatch):
+    import kanshan_pet.ui.pet_window as pet_module
+
+    catalog = load_catalog()
+    animations = dict(catalog.animations)
+    for name, source in (
+        ("reading", "idle"),
+        ("thinking", "idle"),
+        ("answering", "clicked"),
+        ("error", "clicked"),
+    ):
+        animations[name] = animations[source]
+    monkeypatch.setattr(pet_module, "load_catalog", lambda: replace(catalog, animations=animations))
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    qt_app.processEvents()
+    try:
+        controller.begin_capture()
+        assert pet._player.active_name == "idle"
+        assert pet._question_panel.source_task_id is None
+        for state, expected in (
+            (TaskState.OCR_PENDING, "reading"),
+            (TaskState.REVIEW_REQUIRED, "reading"),
+            (TaskState.ASK_PENDING, "thinking"),
+            (TaskState.ANSWER_READY, "answering"),
+            (TaskState.FAILED, "error"),
+            (TaskState.CANCELLED, "idle"),
+        ):
+            controller.change(state)
+            assert pet._player.active_name == expected
+        stale = str(uuid4())
+        controller.state_changed.emit(stale, TaskState.ASK_PENDING)
+        assert pet._player.active_name == "idle"
+    finally:
+        pet.close()
+
+
+def test_click_and_drag_restore_latest_task_action(qt_app, monkeypatch):
+    import kanshan_pet.ui.pet_window as pet_module
+
+    catalog = load_catalog()
+    monkeypatch.setattr(
+        pet_module,
+        "load_catalog",
+        lambda: replace(
+            catalog,
+            animations={
+                **catalog.animations,
+                "reading": catalog.animations["idle"],
+                "thinking": catalog.animations["idle"],
+            },
+        ),
+    )
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    qt_app.processEvents()
+    try:
+        controller.begin_capture()
+        controller.change(TaskState.OCR_PENDING)
+        finished = QSignalSpy(pet._player.finished)
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+        assert pet._player.active_name == "clicked"
+        controller.change(TaskState.ASK_PENDING)
+        assert finished.wait(2000)
+        assert pet._player.active_name == "thinking"
+        center = QPoint(64, 64)
+        send_mouse(
+            pet,
+            QEvent.Type.MouseButtonPress,
+            center,
+            pet.pos() + center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+        send_mouse(
+            pet,
+            QEvent.Type.MouseMove,
+            center,
+            pet.pos() + center + QPoint(80, 0),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+        )
+        assert pet._player.active_name == "dragging"
+        send_mouse(
+            pet,
+            QEvent.Type.MouseButtonRelease,
+            center,
+            pet.pos() + center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+        )
+        assert pet._player.active_name == "thinking"
+    finally:
+        pet.close()
+
+
+def test_task_status_copy_and_new_task_cleanup(qt_app):
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    qt_app.processEvents()
+    bubble = pet._bubble
+    try:
+        controller.begin_capture()
+        old_id = str(controller.task_id)
+        controller.change(TaskState.OCR_PENDING)
+        assert bubble.message_kind == "status"
+        assert bubble.message_task_id == old_id
+        assert bubble._pages == ("正在本地识别…",)
+        pet._show_local_line("click")
+        assert bubble._pages == ("正在本地识别…",)
+        controller.change(TaskState.REVIEW_REQUIRED)
+        assert bubble._pages == ("请检查识别内容，再确认提问。",)
+        controller.change(TaskState.ASK_PENDING)
+        assert bubble._pages == ("正在寻找答案…",)
+        bubble.show_message("等待选择", kind="feedback", task_id=old_id)
+        controller.begin_capture()
+        assert bubble.message_task_id == str(controller.task_id)
+        assert bubble.message_kind == "status"
+        controller.state_changed.emit(old_id, TaskState.FAILED)
+        assert bubble.message_task_id == str(controller.task_id)
+        controller.change(TaskState.CANCELLED)
+        assert bubble.message_kind is None
+    finally:
+        pet.close()
+
+
+def test_lost_mouse_grab_restores_current_task_action(qt_app, monkeypatch):
+    import kanshan_pet.ui.pet_window as pet_module
+
+    catalog = load_catalog()
+    monkeypatch.setattr(
+        pet_module,
+        "load_catalog",
+        lambda: replace(
+            catalog, animations={**catalog.animations, "thinking": catalog.animations["idle"]}
+        ),
+    )
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    qt_app.processEvents()
+    try:
+        controller.begin_capture()
+        controller.change(TaskState.ASK_PENDING)
+        center = QPoint(64, 64)
+        send_mouse(
+            pet,
+            QEvent.Type.MouseButtonPress,
+            center,
+            pet.pos() + center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+        send_mouse(
+            pet,
+            QEvent.Type.MouseMove,
+            center,
+            pet.pos() + center + QPoint(80, 0),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+        )
+        assert pet._player.active_name == "dragging"
+        QApplication.sendEvent(pet, QEvent(QEvent.Type.UngrabMouse))
+        assert pet._player.active_name == "thinking"
+    finally:
+        pet.close()
+
+
+@pytest.mark.parametrize(
+    "terminal,action", [(TaskState.ANSWER_READY, "answering"), (TaskState.FAILED, "error")]
+)
+def test_optional_terminal_reaction_finishes_to_idle(qt_app, monkeypatch, terminal, action):
+    import kanshan_pet.ui.pet_window as pet_module
+
+    catalog = load_catalog()
+    monkeypatch.setattr(
+        pet_module,
+        "load_catalog",
+        lambda: replace(
+            catalog, animations={**catalog.animations, action: catalog.animations["clicked"]}
+        ),
+    )
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    qt_app.processEvents()
+    try:
+        controller.begin_capture()
+        finished = QSignalSpy(pet._player.finished)
+        controller.change(terminal)
+        assert pet._player.active_name == action
+        assert finished.wait(2000)
+        assert pet._player.active_name == "idle"
+
+        center = QPoint(64, 64)
+        clicked = QSignalSpy(pet._player.finished)
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=center)
+        assert pet._player.active_name == "clicked"
+        assert clicked.wait(2000)
+        assert pet._player.active_name == "idle"
+
+        send_mouse(
+            pet,
+            QEvent.Type.MouseButtonPress,
+            center,
+            pet.pos() + center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+        send_mouse(
+            pet,
+            QEvent.Type.MouseMove,
+            center,
+            pet.pos() + center + QPoint(80, 0),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+        )
+        assert pet._player.active_name == "dragging"
+        send_mouse(
+            pet,
+            QEvent.Type.MouseButtonRelease,
+            center,
+            pet.pos() + center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+        )
+        assert pet._player.active_name == "idle"
+    finally:
+        pet.close()
+
+
+def test_terminal_reaction_waits_for_click_then_plays_once(qt_app, monkeypatch):
+    import kanshan_pet.ui.pet_window as pet_module
+
+    catalog = load_catalog()
+    monkeypatch.setattr(
+        pet_module,
+        "load_catalog",
+        lambda: replace(
+            catalog,
+            animations={**catalog.animations, "answering": catalog.animations["clicked"]},
+        ),
+    )
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    qt_app.processEvents()
+    try:
+        controller.begin_capture()
+        center = QPoint(64, 64)
+        clicked = QSignalSpy(pet._player.finished)
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=center)
+        assert pet._player.active_name == "clicked"
+        controller.change(TaskState.ANSWER_READY)
+        assert pet._player.active_name == "clicked"
+        assert clicked.wait(2000)
+        assert pet._player.active_name == "answering"
+        assert QSignalSpy(pet._player.finished).wait(2000)
+        assert pet._player.active_name == "idle"
+    finally:
+        pet.close()
 
 
 @pytest.mark.parametrize("distance", [48, 49])

@@ -79,15 +79,13 @@ OCR 质量反馈的 Windows 人工验收已通过：空结果重拍提示、低�
 
 ### 替换和增加动画
 
-角色包位于 `kanshan_pet/assets/characters/kanshan/`，三个基础文件分别为 `animations/idle.gif`、`animations/clicked.gif`、`animations/dragging.gif`。替换同名文件后重启应用即可；新文件须保持透明背景，并在 `manifest.json` 中核对 `source_box`（覆盖整个动作可见范围）和一次性动作的 `max_duration_ms`。窗口根据这些范围等比缩放并对齐底部，不按 GIF 原画布比例直接拉伸。
+当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。
 
-要让生成的 GIF **不改代码即可替换或增加**，请满足这些条件：
+- **替换现有动画**：用新的透明 GIF 替换同名文件，或修改对应 `file` 文件名。按 GIF 原画布像素更新 `source_box: [x, y, width, height]`，确保覆盖所有帧；`clicked`、`answering`、`error` 等一次性动作还要设置足够播放完整动作的 `max_duration_ms`。重启桌宠查看效果。
+- **增加同一动作的动画**：把新 GIF 放进 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下，进入该状态时会轮换播放；变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数 `idle_action_interval_ms`。
+- **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。先在 `kanshan_pet/ui/animation_catalog.py` 允许新动作名；任务动作改 `kanshan_pet/domain/animation_state.py` 的 `animation_for_task()`，点击、拖拽改 `kanshan_pet/ui/pet_window.py` 的鼠标事件方法和 `_play_state()` 调用，并补测试。新增业务阶段须先按架构流程审查；多套装扮切换仍属 04.1/04.2 后续任务。
 
-- 文件是 Qt 可读取的 `.gif`，放在上述 `animations/` 目录；`manifest.json` 的 `file` 只写该目录内的文件名。保持角色外透明，否则背景会一起显示并被计入鼠标命中区域；命中区域逐帧按不透明部分计算，避免某帧角色完全消失或主体大幅偏移。现有基础动画测试要求 GIF 至少有两帧。
-- 每个 GIF 的 `source_box: [x, y, width, height]` 使用原 GIF 画布像素坐标，宽高为正、不能超出画布，并须覆盖**所有帧**中角色和动作的可见部分。画布尺寸不必是 128×128；程序按 `source_box` 等比缩入默认 128×128 的桌宠窗口，最长边最多约 116 逻辑像素，底部留 6 像素。若动作超出 `source_box` 会被裁掉；透明留白过多则角色会显得偏小。
-- `idle` 和 `dragging` 配置 `"repeat": true`；`clicked` 配置 `"repeat": false`，并设置正整数 `max_duration_ms`，应足够播放完整动作，以免提前回待机。同状态的 `variants` 须采用相同的 `repeat` 值；`idle_actions` 必须是一次性动作（`false`）并设置正整数 `idle_action_interval_ms`。新增全新互动事件仍需要代码接线和测试。
-
-未来增加**现有事件**的动画变体：将 GIF 放进同一 `animations/` 目录，在 `manifest.json` 的 `variants` 中为 `idle`、`clicked` 或 `dragging` 添加条目，格式与 `animations` 中的条目一致。每次进入该状态会按登记顺序轮换。增加定时待机小动作：在 `idle_actions` 中登记一次性 GIF，并将 `idle_action_interval_ms` 设为正整数；保持空列表则不启用。全新鼠标事件仍需接入窗口事件处理并补测试。修改素材或配置后运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py`，再做 Windows 实机点击、拖拽、透明区域和关闭验收。
+改动后运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py tests/test_task_feedback.py`，再在 Windows 桌面检查动作、透明区域、点击拖拽和退出。更多实现与验收边界见 [03.5 交付记录](docs/reports/task-feedback.md)。
 
 窗口在自动测试中使用 Qt 的 offscreen 平台；Pet V0 的人工验收此前已由用户确认通过，本次不重复。平台和显示器配置等证据边界见 [Pet V0 报告](docs/reports/pet-v0.md)。
 

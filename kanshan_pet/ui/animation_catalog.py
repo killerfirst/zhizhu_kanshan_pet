@@ -87,13 +87,23 @@ def load_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
         raise ValueError("invalid display size")
     animations_dir = manifest.parent / "animations"
     entries = raw.get("animations")
-    if not isinstance(entries, dict) or set(entries) != {"idle", "clicked", "dragging"}:
+    required = {"idle", "clicked", "dragging"}
+    optional = {"reading", "thinking", "answering", "error"}
+    if (
+        not isinstance(entries, dict)
+        or not required <= set(entries)
+        or not set(entries) <= required | optional
+    ):
         raise ValueError("idle, clicked and dragging animations are required")
     animations = {name: _animation_spec(spec, animations_dir) for name, spec in entries.items()}
     if (
         animations["clicked"].repeat
         or not animations["idle"].repeat
         or not animations["dragging"].repeat
+        or any(
+            not animations[name].repeat for name in ("reading", "thinking") if name in animations
+        )
+        or any(animations[name].repeat for name in ("answering", "error") if name in animations)
     ):
         raise ValueError("invalid action repeat policy")
     raw_variants = raw.get("variants", {})

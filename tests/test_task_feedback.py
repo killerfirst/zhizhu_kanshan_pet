@@ -1,0 +1,250 @@
+"""Task feedback across the real question controller and Qt pet window."""
+
+from kanshan_pet.application.ports import CaptureCancelled, CaptureCompleted, ImageFrame
+from kanshan_pet.application.question_controller import QuestionController
+from kanshan_pet.domain.question import Answer, OCRResult, QuestionContext, QuestionContextDraft
+from kanshan_pet.domain.task import TaskState
+from kanshan_pet.ui.pet_window import PetWindow
+from PySide6.QtCore import QObject, QRect, Signal
+from PySide6.QtGui import QImage
+from PySide6.QtTest import QSignalSpy
+
+
+class CaptureHandle(QObject):
+    completed = Signal(object)
+
+    def cancel(self):
+        return True
+
+
+class Capture:
+    def __init__(self):
+        self.handles = []
+
+    def capture(self):
+        handle = CaptureHandle()
+        self.handles.append(handle)
+        return handle
+
+
+class OCR(QObject):
+    result_ready = Signal(str, object)
+    failed = Signal(str, object)
+
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+
+    def recognize(self, task_id, frame):
+        self.requests.append((task_id, frame))
+
+    def cancel(self, task_id):
+        pass
+
+
+class Knowledge(QObject):
+    answer_ready = Signal(str, object)
+    failed = Signal(str, object)
+
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+        self.cancelled = []
+
+    def ask(self, context, task_id):
+        self.requests.append((context, task_id))
+        return True
+
+    def cancel(self, task_id):
+        self.cancelled.append(task_id)
+
+
+class AppAdapter:
+    def __init__(self, question):
+        self.question_controller = question
+        for name in (
+            "state_changed",
+            "review_ready",
+            "no_text_detected",
+            "failed",
+            "answer_ready",
+            "long_wait_prompt",
+            "long_wait_resolved",
+        ):
+            setattr(self, name, getattr(question, name))
+
+    def begin_capture(self):
+        return self.question_controller.begin_capture()
+
+    def confirm_question(self, context):
+        return self.question_controller.confirm_and_ask(context.source_task_id, context)
+
+    def cancel_question(self, task_id):
+        return self.question_controller.cancel(task_id)
+
+    def continue_wait(self, task_id):
+        return self.question_controller.continue_wait(task_id)
+
+    def shutdown(self):
+        self.question_controller.shutdown()
+
+
+def setup_pet(qt_app, *, wait_ms=30_000):
+    capture, ocr, knowledge = Capture(), OCR(), Knowledge()
+    question = QuestionController(
+        capture, ocr, knowledge_client=knowledge, long_wait_after_ms=wait_ms
+    )
+    pet = PetWindow(AppAdapter(question))
+    pet.show()
+    qt_app.processEvents()
+    return pet, question, capture, ocr, knowledge
+
+
+def complete_capture(capture):
+    frame = ImageFrame(QImage(2, 2, QImage.Format.Format_RGB32), QRect(0, 0, 2, 2))
+    capture.handles[-1].completed.emit(CaptureCompleted(frame))
+
+
+def test_full_task_stages_keep_knowledge_behind_confirmation(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        task_id = question.begin_capture()
+        assert pet._bubble.message_task_id == str(task_id)
+        complete_capture(capture)
+        assert question.state is TaskState.OCR_PENDING
+        assert pet._player.active_name == "reading"
+        assert pet._bubble._pages == ("正在本地识别…",)
+        assert len(knowledge.requests) == 0
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="synthetic source"))
+        assert question.state is TaskState.REVIEW_REQUIRED
+        assert pet._bubble._pages == ("请检查识别内容，再确认提问。",)
+        assert pet._question_panel.source_task_id == task_id
+        assert len(knowledge.requests) == 0
+        assert question.confirm_and_ask(
+            task_id, QuestionContext(source_task_id=task_id, text="question")
+        )
+        assert pet._bubble._pages == ("正在寻找答案…",)
+        assert pet._player.active_name == "thinking"
+        assert len(knowledge.requests) == 1
+        knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="synthetic answer"))
+        assert question.state is TaskState.ANSWER_READY
+        assert pet._player.active_name == "answering"
+        assert pet._bubble.message_kind == "answer"
+        assert pet._bubble._pages == ("synthetic answer",)
+    finally:
+        pet.close()
+
+
+def test_cancel_stale_result_and_failure_do_not_replace_new_task(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        first = question.begin_capture()
+        capture.handles[-1].completed.emit(CaptureCancelled())
+        assert question.state is TaskState.CANCELLED
+        assert ocr.requests == []
+        assert pet._bubble.message_kind is None
+        second = question.begin_capture()
+        complete_capture(capture)
+        ocr.failed.emit(str(first), RuntimeError("late"))
+        assert question.state is TaskState.OCR_PENDING
+        assert pet._bubble.message_task_id == str(second)
+        ocr.failed.emit(str(second), RuntimeError("synthetic OCR failure"))
+        assert question.state is TaskState.FAILED
+        assert pet._player.active_name == "error"
+        assert pet._bubble.message_kind == "feedback"
+        assert "synthetic OCR failure" in pet._bubble._pages[0]
+        third = question.begin_capture()
+        assert pet._bubble.message_task_id == str(third)
+        question.failed.emit(str(second), RuntimeError("late failure"))
+        assert pet._bubble.message_task_id == str(third)
+    finally:
+        pet.close()
+
+
+def test_long_wait_continue_and_close_stop_feedback(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app, wait_ms=10)
+    task_id = question.begin_capture()
+    complete_capture(capture)
+    ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="source"))
+    assert question.confirm_and_ask(
+        task_id, QuestionContext(source_task_id=task_id, text="question")
+    )
+    prompt = QSignalSpy(question.long_wait_prompt)
+    assert prompt.wait(1000)
+    assert pet._bubble.message_kind == "feedback"
+    assert question.continue_wait(task_id)
+    assert pet._bubble.message_kind == "status"
+    assert len(knowledge.requests) == 1
+    pet.close()
+    assert question.state is TaskState.CANCELLED
+    assert not pet._bubble._typing_timer.isActive()
+    assert not pet._bubble._hide_timer.isActive()
+    knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="late"))
+    assert not pet._bubble.isVisible()
+
+
+def test_stale_review_and_wait_resolution_cannot_touch_newer_display(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        first = question.begin_capture()
+        second = question.begin_capture()
+        question.review_ready.emit(
+            str(first),
+            QuestionContextDraft(source_task_id=first, text="stale"),
+        )
+        assert pet._question_panel.source_task_id is None
+        complete_capture(capture)
+        ocr.result_ready.emit(str(second), OCRResult(task_id=second, text="source"))
+        assert question.confirm_and_ask(
+            second, QuestionContext(source_task_id=second, text="question")
+        )
+        knowledge.answer_ready.emit(str(second), Answer(task_id=second, text="answer"))
+        question.long_wait_resolved.emit(str(second))
+        assert pet._bubble.message_kind == "answer"
+        assert pet._bubble._pages == ("answer",)
+    finally:
+        pet.close()
+
+
+def test_new_capture_clears_previous_review_panel(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        first = question.begin_capture()
+        complete_capture(capture)
+        ocr.result_ready.emit(str(first), OCRResult(task_id=first, text="old source"))
+        assert pet._question_panel.source_task_id == first
+        second = question.begin_capture()
+        assert second != first
+        assert pet._question_panel.source_task_id is None
+        assert not pet._question_panel.isVisible()
+        assert pet._bubble.message_task_id == str(second)
+    finally:
+        pet.close()
+
+
+def test_empty_ocr_and_knowledge_failure_keep_review_and_retry(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        task_id = question.begin_capture()
+        complete_capture(capture)
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text=""))
+        assert question.state is TaskState.REVIEW_REQUIRED
+        assert pet._question_panel.source_task_id == task_id
+        assert pet._bubble.message_kind == "feedback"
+        assert knowledge.requests == []
+        pet._question_panel.editor.setPlainText("manual question")
+        assert question.confirm_and_ask(
+            task_id, QuestionContext(source_task_id=task_id, text="manual question")
+        )
+        knowledge.failed.emit(str(task_id), RuntimeError("synthetic service failure"))
+        assert question.state is TaskState.FAILED
+        assert pet._bubble.message_kind == "feedback"
+        assert "synthetic service failure" in pet._bubble._pages[0]
+        assert pet._question_panel.ask_button.isEnabled()
+        assert question.confirm_and_ask(
+            task_id, QuestionContext(source_task_id=task_id, text="revised")
+        )
+        assert len(knowledge.requests) == 2
+        assert pet._bubble.message_kind == "status"
+    finally:
+        pet.close()

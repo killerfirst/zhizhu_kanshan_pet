@@ -19,6 +19,7 @@ def configured_pack(tmp_path: Path, *, variants=None, idle_actions=None, interva
     for name in ("idle.gif", "clicked.gif", "dragging.gif"):
         shutil.copyfile(source / "animations" / name, target / "animations" / name)
     raw = json.loads(DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+    raw["animations"] = {name: raw["animations"][name] for name in ("idle", "clicked", "dragging")}
     raw["variants"] = variants or {}
     raw["idle_actions"] = idle_actions or []
     raw["idle_action_interval_ms"] = interval
@@ -27,15 +28,27 @@ def configured_pack(tmp_path: Path, *, variants=None, idle_actions=None, interva
     return manifest
 
 
-def test_default_character_pack_loads_three_decodable_actions():
+def test_default_character_pack_loads_seven_decodable_actions():
     from kanshan_pet.ui.animation_catalog import load_catalog
 
     catalog = load_catalog()
     assert catalog.display_size == 128
-    assert set(catalog.animations) == {"idle", "clicked", "dragging"}
+    assert set(catalog.animations) == {
+        "idle",
+        "clicked",
+        "dragging",
+        "reading",
+        "thinking",
+        "answering",
+        "error",
+    }
     assert catalog.animations["clicked"].repeat is False
     assert catalog.animations["idle"].repeat is True
     assert catalog.animations["dragging"].repeat is True
+    assert catalog.animations["reading"].repeat is True
+    assert catalog.animations["thinking"].repeat is True
+    assert catalog.animations["answering"].repeat is False
+    assert catalog.animations["error"].repeat is False
     for spec in catalog.animations.values():
         reader = QImageReader(str(spec.path))
         assert reader.canRead()
@@ -56,6 +69,59 @@ def test_every_gif_frame_fits_its_configured_visible_box(qt_app):
             assert not image.isNull()
             visible = QRegion(QBitmap.fromImage(image.createAlphaMask())).boundingRect()
             assert spec.source_box.contains(visible), spec.path.name
+
+
+def test_provided_task_gifs_have_transparent_corners_and_bounded_reactions(qt_app):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+
+    catalog = load_catalog()
+    expected = {
+        "reading": (12, True),
+        "thinking": (8, True),
+        "answering": (12, False),
+        "error": (12, False),
+    }
+    for name, (frame_count, repeat) in expected.items():
+        spec = catalog.animations[name]
+        reader = QImageReader(str(spec.path))
+        assert reader.imageCount() == frame_count
+        assert spec.repeat is repeat
+        duration = 0
+        for _ in range(frame_count):
+            frame = reader.read()
+            assert frame.pixelColor(0, 0).alpha() == 0
+            assert frame.pixelColor(frame.width() - 1, frame.height() - 1).alpha() == 0
+            duration += reader.nextImageDelay()
+        if not repeat:
+            assert duration <= spec.max_duration_ms <= 3000
+
+
+@pytest.mark.parametrize("name", ["reading", "thinking"])
+def test_provided_looping_task_gif_stays_active(qt_app, name):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+    from kanshan_pet.ui.animation_player import AnimationPlayer
+
+    player = AnimationPlayer()
+    frames = QSignalSpy(player.frame_ready)
+    assert player.play(name, load_catalog().animations[name])
+    assert frames.wait(1000)
+    assert player.active_name == name
+    assert player.is_playing
+    player.stop()
+
+
+@pytest.mark.parametrize("name", ["answering", "error"])
+def test_provided_terminal_task_gif_finishes_once(qt_app, name):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+    from kanshan_pet.ui.animation_player import AnimationPlayer
+
+    player = AnimationPlayer()
+    finished = QSignalSpy(player.finished)
+    assert player.play(name, load_catalog().animations[name])
+    assert finished.wait(3000)
+    assert finished.at(0)[0] == name
+    assert not player.is_playing
+    player.stop()
 
 
 def test_catalog_rejects_missing_animation_file(tmp_path):
@@ -164,6 +230,60 @@ def test_catalog_rejects_looping_idle_action(tmp_path):
         interval=30,
     )
     with pytest.raises(ValueError, match="idle actions"):
+        load_catalog(manifest)
+
+
+@pytest.mark.parametrize(
+    ("name", "repeat", "source"),
+    [
+        ("reading", True, "idle"),
+        ("thinking", True, "dragging"),
+        ("answering", False, "clicked"),
+        ("error", False, "clicked"),
+    ],
+)
+def test_catalog_accepts_each_optional_task_action(tmp_path, name, repeat, source):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+
+    manifest = configured_pack(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["animations"][name] = {
+        **raw["animations"][source],
+        "repeat": repeat,
+        "max_duration_ms": 1600 if not repeat else 0,
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+    catalog = load_catalog(manifest)
+    assert catalog.animations[name].repeat is repeat
+    assert len(catalog.animations) == 4
+
+
+@pytest.mark.parametrize("name", ["unknown", "reading", "answering"])
+def test_catalog_rejects_unknown_or_invalid_optional_action(tmp_path, name):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+
+    manifest = configured_pack(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["animations"][name] = {
+        **raw["animations"]["idle"],
+        "repeat": name == "answering",
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_catalog(manifest)
+
+
+def test_catalog_rejects_optional_action_outside_pack(tmp_path):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+
+    manifest = configured_pack(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["animations"]["reading"] = {
+        **raw["animations"]["idle"],
+        "file": "../idle.gif",
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="animation path"):
         load_catalog(manifest)
 
 

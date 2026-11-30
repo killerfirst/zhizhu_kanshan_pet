@@ -7,6 +7,7 @@ import json
 import os
 import threading
 from concurrent.futures import Future
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -42,6 +43,10 @@ class KnowledgeClient(QObject):
         super().__init__(parent)
         configured_url = base_url or os.getenv("KNOWLEDGE_API_BASE_URL", "http://127.0.0.1:8000")
         self._base_url = configured_url.rstrip("/")
+        parsed_url = urlsplit(self._base_url)
+        self._trust_env = not (
+            parsed_url.scheme == "http" and parsed_url.hostname in {"127.0.0.1", "localhost", "::1"}
+        )
         self._transport = transport
         self._max_response_bytes = max_response_bytes
         self._response_timeout_seconds = response_timeout_seconds
@@ -190,6 +195,7 @@ class KnowledgeClient(QObject):
         self._client = httpx.AsyncClient(
             transport=self._transport,
             timeout=httpx.Timeout(self._response_timeout_seconds, connect=5.0),
+            trust_env=self._trust_env,
         )
         self._loop.run_forever()
         pending = asyncio.all_tasks(self._loop)

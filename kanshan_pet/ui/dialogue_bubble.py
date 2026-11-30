@@ -54,30 +54,39 @@ class DialogueBubble(QWidget):
         self._page_index = 0
         self._units: tuple[str, ...] = ()
         self._typed_count = 0
-        self._kind: Literal["interaction", "answer", "feedback"] = "interaction"
+        self._kind: Literal["interaction", "answer", "feedback", "status"] = "interaction"
+        self._task_id: str | None = None
         self._body_width = 140
         self._tail_side = "bottom"
 
     @property
-    def message_kind(self) -> Literal["interaction", "answer", "feedback"] | None:
+    def message_kind(self) -> Literal["interaction", "answer", "feedback", "status"] | None:
         return self._kind if self.isVisible() else None
+
+    @property
+    def message_task_id(self) -> str | None:
+        return self._task_id if self.isVisible() else None
 
     def show_message(
         self,
         text: str,
         *,
-        kind: Literal["interaction", "answer", "feedback"] = "interaction",
+        kind: Literal["interaction", "answer", "feedback", "status"] = "interaction",
+        task_id: str | None = None,
     ) -> None:
         current_kind = self.message_kind
+        if kind not in ("interaction", "answer", "feedback", "status"):
+            raise ValueError("unknown dialogue kind")
         if not text.strip() or (kind != "feedback" and current_kind == "feedback"):
             return
-        if kind == "interaction" and current_kind == "answer":
+        if kind in ("interaction", "status") and current_kind == "answer":
             return
-        if kind not in ("interaction", "answer", "feedback"):
-            raise ValueError("unknown dialogue kind")
+        if kind == "interaction" and current_kind == "status":
+            return
         self._typing_timer.stop()
         self._hide_timer.stop()
         self._kind = kind
+        self._task_id = task_id
         metrics = self._label.fontMetrics()
         width_limit = max(1, min(360, self._available.width() - 34))
         longest = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=0)
@@ -104,7 +113,14 @@ class DialogueBubble(QWidget):
     def dismiss(self) -> None:
         self._typing_timer.stop()
         self._hide_timer.stop()
+        self._task_id = None
         self.hide()
+
+    def dismiss_task(self, task_id: str) -> bool:
+        if self.message_task_id != task_id:
+            return False
+        self.dismiss()
+        return True
 
     def _place(self) -> None:
         if self._available.isEmpty() or self.size().isEmpty():

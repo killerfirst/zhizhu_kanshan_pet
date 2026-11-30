@@ -21,6 +21,11 @@
 | [reports/screenshot-history.md](reports/screenshot-history.md) | 本地截图历史、自动化验证、性能测量和 Windows 人工验收证据 | 审查本地截图历史交付时 |
 | [reports/server-answer-integration.md](reports/server-answer-integration.md) | 用户确认问答链路、FastAPI/知乎适配器、Uvicorn 本地 HTTP 冒烟及自动化验证证据 | 审查 Server 问答接入时 |
 | [reports/change-personality.md](reports/change-personality.md) | 已获用户人工验收的 03.4 实现、消息契约、测试及待补的模型效果证据 | 审查 03.4 交付或后续人格效果验证时 |
+| [reports/task-feedback.md](reports/task-feedback.md) | 已获用户人工验收的 03.5 任务状态反馈、自动化验证和证据边界 | 审查状态反馈交付或动画扩展时 |
+| [../.scratch/move/SPEC.md](../.scratch/move/SPEC.md) | 已批准的 03.5 状态反馈需求、范围、GIF 要求和验收标准 | 审查 03.5 范围时 |
+| [../.scratch/move/REUSE.md](../.scratch/move/REUSE.md) | 已批准的 03.5 开源研究与复用分类 | 核对参考实现、许可和复用边界时 |
+| [../.scratch/move/PLAN.md](../.scratch/move/PLAN.md) | 已批准的 03.5 TDD 实施顺序与验收计划 | 核对实现顺序与测试覆盖时 |
+| [../.scratch/move/HANDOFF.md](../.scratch/move/HANDOFF.md) | 03.5 实际改动、测试、用户人工验收结论和证据边界 | 恢复任务或核对验收状态时 |
 | [reports/conversation-growth-rollback.md](reports/conversation-growth-rollback.md) | 用户否决本轮问答体验与成长知识工作后的代码、文档回退范围及验证结果 | 核对当前功能基线或重新设计问答体验时 |
 | [reports/PRODUCT_UX_AUDIT.md](reports/PRODUCT_UX_AUDIT.md) | 当前产品体验审计：截图理解、回答呈现、人格状态、发现引导、资源与参考项目对比（2026-11-25） | 规划体验改进、评审截图理解/回答面/人格任务时 |
 | [design/PERSONA.md](design/PERSONA.md) | 已批准的 03.1 看山问答人格、表达边界和回答内容责任；真实模型效果待验证 | 设计服务端人格提示词或评审回答样例时 |
