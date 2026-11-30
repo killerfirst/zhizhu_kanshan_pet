@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from server.kanshan_api.errors import KnowledgeServiceError
+from server.kanshan_api.prompt import build_provider_messages
 from server.kanshan_api.provider.zhihu_agent import ZhihuAgentAdapter
 
 
@@ -17,9 +18,11 @@ def _answer():
 
 def test_provider_tries_next_secret_after_auth_rejection_then_stops_on_success():
     authorization = []
+    messages = []
 
     def handler(request):
         authorization.append(request.headers["Authorization"])
+        messages.append(json.loads(request.content)["messages"])
         if len(authorization) == 1:
             return httpx.Response(401, text="private upstream details")
         return _answer()
@@ -34,6 +37,7 @@ def test_provider_tries_next_secret_after_auth_rejection_then_stops_on_success()
         asyncio.run(adapter.aclose())
 
     assert authorization == ["Bearer synthetic-first", "Bearer synthetic-second"]
+    assert messages == [build_provider_messages("confirmed question")] * 2
     assert result.text == "valid answer"
 
 
@@ -193,7 +197,7 @@ def test_concurrent_provider_requests_start_from_first_secret_independently():
 
         async def handler(request):
             body = json.loads(request.content)
-            question = body["messages"][0]["content"]
+            question = body["messages"][1]["content"]
             if request.headers["Authorization"] == "Bearer synthetic-first":
                 first_attempts.append(question)
                 if len(first_attempts) == 2:

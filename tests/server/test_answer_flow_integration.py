@@ -1,7 +1,9 @@
 import asyncio
+import json
 from uuid import uuid4
 
 import httpx
+import pytest
 from kanshan_pet.application.ports import CaptureCompleted, ImageFrame
 from kanshan_pet.application.question_controller import QuestionController
 from kanshan_pet.domain.question import OCRResult, QuestionContext
@@ -10,6 +12,7 @@ from PySide6.QtCore import QObject, QRect, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QSignalSpy
 from server.kanshan_api.app import create_app
+from server.kanshan_api.prompt import build_provider_messages
 from server.kanshan_api.provider.zhihu_agent import ZhihuAgentAdapter
 
 
@@ -90,9 +93,11 @@ def test_confirmed_question_traverses_client_fastapi_and_fake_provider(qt_app):
 
 def test_fastapi_returns_answer_after_authentication_fallback():
     authorizations = []
+    messages = []
 
     def handler(request):
         authorizations.append(request.headers["Authorization"])
+        messages.append(json.loads(request.content)["messages"])
         if len(authorizations) == 1:
             return httpx.Response(401, text="private upstream response")
         return httpx.Response(
@@ -120,8 +125,112 @@ def test_fastapi_returns_answer_after_authentication_fallback():
     response = asyncio.run(post())
 
     assert authorizations == ["Bearer synthetic-first", "Bearer synthetic-second"]
+    assert messages == [build_provider_messages("confirmed question")] * 2
     assert response.status_code == 200
     assert response.json() == {
         "request_id": str(request_id),
         "answer": "answer from second secret",
     }
+
+
+def test_fastapi_sends_confirmed_task_text_with_separate_persona_to_provider():
+    captured = []
+
+    def handler(request):
+        captured.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "合成回答"}}]})
+
+    adapter = ZhihuAgentAdapter(
+        access_secrets=("synthetic-secret",), transport=httpx.MockTransport(handler)
+    )
+    app = create_app(adapter=adapter)
+    request_id = uuid4()
+    question = "任务：找错/检查\n识别材料：\nKeyError: 'model'\n补充问题：\n先检查哪里？"
+
+    async def post():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                return await client.post(
+                    "/v1/answers", json={"request_id": str(request_id), "question": question}
+                )
+
+    response = asyncio.run(post())
+
+    assert response.status_code == 200
+    assert response.json() == {"request_id": str(request_id), "answer": "合成回答"}
+    assert len(captured) == 1
+    assert captured[0]["messages"] == build_provider_messages(question)
+    assert captured[0]["stream"] is False
+    assert all(isinstance(message["content"], str) for message in captured[0]["messages"])
+    assert adapter._client.is_closed
+
+
+def test_fastapi_rejects_overlong_text_before_real_adapter_calls_provider():
+    captured = []
+    adapter = ZhihuAgentAdapter(
+        access_secrets=("synthetic-secret",),
+        transport=httpx.MockTransport(lambda request: captured.append(request)),
+    )
+    app = create_app(adapter=adapter)
+
+    async def post():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                return await client.post(
+                    "/v1/answers",
+                    json={"request_id": str(uuid4()), "question": "字" * 4001},
+                )
+
+    response = asyncio.run(post())
+
+    assert response.status_code == 422
+    assert captured == []
+    assert adapter._client.is_closed
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status_code", "error_code"),
+    [
+        ("rate_limit", 429, "provider_rate_limited"),
+        ("timeout", 504, "provider_timeout"),
+        ("invalid", 502, "provider_invalid_response"),
+    ],
+)
+def test_fastapi_keeps_provider_errors_safe_and_bounded(outcome, status_code, error_code):
+    captured = []
+
+    def handler(request):
+        captured.append(request)
+        if outcome == "rate_limit":
+            return httpx.Response(429, text="sensitive upstream body")
+        if outcome == "timeout":
+            raise httpx.ReadTimeout("sensitive upstream timeout", request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": " "}}]})
+
+    adapter = ZhihuAgentAdapter(
+        access_secrets=("synthetic-first", "synthetic-second"),
+        transport=httpx.MockTransport(handler),
+    )
+    app = create_app(adapter=adapter)
+
+    async def post():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                return await client.post(
+                    "/v1/answers", json={"request_id": str(uuid4()), "question": "合成问题"}
+                )
+
+    response = asyncio.run(post())
+
+    assert response.status_code == status_code
+    assert response.json()["error"]["code"] == error_code
+    assert set(response.json()["error"]) == {"code", "message", "retryable"}
+    assert len(captured) == 1
+    assert "sensitive upstream" not in response.text
+    assert adapter._client.is_closed

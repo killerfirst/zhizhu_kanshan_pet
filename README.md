@@ -26,6 +26,19 @@ uv sync --locked --package kanshan-pet-server
 uv run --locked python -m kanshan_pet
 ```
 
+### 调整看山的回答语气
+
+服务端固定人格与任务回答规则位于 [`server/kanshan_api/prompt.py`](server/kanshan_api/prompt.py) 的 `KANSHAN_SYSTEM_PROMPT`。以后若只想调整看山说话的语气，可以修改这段提示词；当前没有桌面端的人格设置入口。保留五种任务目标、已确认文本与 system 指令的分离，以及信息不足时说明限制、不编造事实或来源等约束。若需要改变问答 API、数据外发范围或消息结构，应先按 `AGENTS.md` 审查相应设计，不能仅靠改提示词处理。
+
+修改后从仓库根目录运行聚焦检查，再**重启服务端进程**使新提示词生效；已运行的服务不会自动读取文件改动：
+
+```powershell
+uv run --locked --all-packages ruff check server/kanshan_api/prompt.py
+uv run --locked --all-packages pytest -q tests/server/test_prompt.py tests/server/test_provider_zhihu_agent.py tests/server/test_answer_flow_integration.py
+```
+
+如修改了任务规则或事实边界，还应同步更新相关测试并运行完整回归。用少量合成问题对照修改前后的真实回答，检查角色语气、任务完成度和不编造情况；提示词测试通过只证明发送的消息符合契约，不能保证模型实际措辞。验收样本及当前未验证项见 [03.4 交付报告](docs/reports/change-personality.md)。
+
 窗口播放 `idle.gif`；左键点击播放一轮 `clicked.gif` 后返回待机，按住并移动时播放 `dragging.gif`，松手返回待机。将鼠标移到角色上可看到“右键退出”提示。右键菜单可选择“截图识别”主动框选屏幕区域；完成后本地 OCR 将识别结果放入可编辑审核面板，Escape 可取消框选，面板可修改文本或重新截图。空结果会提示重拍；有文本但分数低于默认审核阈值 `0.98` 时会提示检查并保留原文。分数只作为人工检查提示，不代表识别正确概率。用户明确确认后客户端向自有 FastAPI 发问题文本，回答在看山气泡中逐字显示；客户端不直接调用知乎。右键菜单中选择“退出”关闭应用。GIF 缺失或损坏时回退为可互动的中性占位角色。截图和 OCR 在本地执行；刘看山形象素材的正式使用授权仍需核查。
 
 ### 本地截图历史与菜单扩展

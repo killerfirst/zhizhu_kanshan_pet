@@ -2,7 +2,7 @@
 
 | 文档 | 用途 | 何时阅读 |
 |---|---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Phase 00 详细架构与 Phase 03/04 约束；03.3 意图确认已完成人工验收，其余未实现项仍按文内状态标注 | 实施核心模块前及处理未决选择时 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Phase 00 详细架构与 Phase 03/04 约束；03.3、03.4 已获用户人工验收，其余项目按文内状态标注 | 实施核心模块前及处理未决选择时 |
 | [PRD.md](PRD.md) | 产品目标及获批需求；含边缘吸附、角色对话、OCR 质量反馈和待实施的 OCR 空闲释放要求 | 评估产品范围或新增需求时 |
 | [TECH-STACK.md](TECH-STACK.md) | 已选技术路线与模块责任边界；部分服务能力仍待核实 | 讨论依赖、平台能力、部署与打包选择时 |
 | [../README.md](../README.md) | 仓库概览、环境准备和常用运行/检查命令 | 新成员首次进入仓库 |
@@ -20,9 +20,14 @@
 | [../.scratch/screenshot-history/REUSE.md](../.scratch/screenshot-history/REUSE.md) | 截图历史使用现有 SQLite/PySide6 和 Repository 边界的复用评估 | 审查截图历史依赖与复用边界时 |
 | [reports/screenshot-history.md](reports/screenshot-history.md) | 本地截图历史、自动化验证、性能测量和 Windows 人工验收证据 | 审查本地截图历史交付时 |
 | [reports/server-answer-integration.md](reports/server-answer-integration.md) | 用户确认问答链路、FastAPI/知乎适配器、Uvicorn 本地 HTTP 冒烟及自动化验证证据 | 审查 Server 问答接入时 |
+| [reports/change-personality.md](reports/change-personality.md) | 已获用户人工验收的 03.4 实现、消息契约、测试及待补的模型效果证据 | 审查 03.4 交付或后续人格效果验证时 |
 | [reports/conversation-growth-rollback.md](reports/conversation-growth-rollback.md) | 用户否决本轮问答体验与成长知识工作后的代码、文档回退范围及验证结果 | 核对当前功能基线或重新设计问答体验时 |
 | [reports/PRODUCT_UX_AUDIT.md](reports/PRODUCT_UX_AUDIT.md) | 当前产品体验审计：截图理解、回答呈现、人格状态、发现引导、资源与参考项目对比（2026-11-25） | 规划体验改进、评审截图理解/回答面/人格任务时 |
-| [design/PERSONA.md](design/PERSONA.md) | 看山问答人格、表达边界和回答内容责任（03.1 设计建议，待验收） | 设计服务端人格提示词或评审回答样例时 |
+| [design/PERSONA.md](design/PERSONA.md) | 已批准的 03.1 看山问答人格、表达边界和回答内容责任；真实模型效果待验证 | 设计服务端人格提示词或评审回答样例时 |
+| [../.scratch/change_personality/SPEC.md](../.scratch/change_personality/SPEC.md) | 已批准的 03.4 需求、范围与验收标准 | 审查人格与任务化回答范围时 |
+| [../.scratch/change_personality/REUSE.md](../.scratch/change_personality/REUSE.md) | 已批准的 03.4 开源参考评估与复用分类 | 审查开源复用边界时 |
+| [../.scratch/change_personality/PLAN.md](../.scratch/change_personality/PLAN.md) | 已批准的 03.4 实施顺序与测试计划 | 审查实施步骤和测试覆盖时 |
+| [../.scratch/change_personality/HANDOFF.md](../.scratch/change_personality/HANDOFF.md) | 03.4 已验收状态、测试结果与剩余证据边界 | 恢复任务或核对验收状态时 |
 | [design/UX-FLOW.md](design/UX-FLOW.md) | 截图问答当前流程、用户控制点、反馈和恢复设计（区分已实现与建议） | 设计意图建议、任务反馈及回答展示时 |
 | [design/ANSWER-DISPLAY.md](design/ANSWER-DISPLAY.md) | 短回答气泡/长回答卡的候选分流、视觉与操作规格（待 03.6 实现验证） | 实施回答分流/结果卡或执行 03.8 体验验收时 |
 | [../.scratch/answer_and_personality/SPEC.md](../.scratch/answer_and_personality/SPEC.md) | 03.1 回答与交互设计任务范围及验收标准 | 审查 03.1 范围或核对设计产出时 |

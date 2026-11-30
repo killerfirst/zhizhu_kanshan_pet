@@ -2,7 +2,8 @@
 
 > 状态：Phase 00 详细设计已通过审查；下列核心边界作为已批准架构约束。
 > 范围：作为后续初始化与分阶段实现的架构依据；未决事项仍须验证或另行审查，不因本文获批而自动确定。
-> 2026-11-26 更新：Phase 03 核心体验与 Phase 04 桌宠表现/装扮/菜单已选为当前功能路线；具体回答分流规则、视觉设计及新增接口仍须在任务规格中审查。本文相关增补均待实施；已实现边界不变。
+> 2026-11-26 更新：Phase 03 核心体验与 Phase 04 桌宠表现/装扮/菜单已选为当前功能路线；具体回答分流规则、视觉设计及新增接口仍须在任务规格中审查。各项增补按对应任务状态实施，不改变已批准的核心边界。
+> 2026-11-29 更新：03.4 服务端 system 人格 + user 确认文本消息已实现并通过本地假上游契约测试；用户已确认人工验收通过。可归档的真实模型回答样本和独立盲评仍待补齐。
 
 ## 1. 依据、决策状态与范围
 
@@ -117,7 +118,7 @@ flowchart LR
 | `PetSettingsDialog`（Phase 04，新） | 最小设置：装扮、默认待机、待机小动作 | 关闭即保存；只读写 `PetPreferences`；不做完整设置/主题编辑器 |
 | `ScreenshotHistoryWindow`（Phase 04.5 扩展） | 截图历史列表带缩略图 | 只通过 `HistoryController` 读取；缩略图缺失可重建；删除/90 天一致 |
 | `AnswerCard`（Phase 03.6，新） | 长回答阅读面 | Markdown 子集、滚动、选中/复制、关闭/重开；`PetWindow` 持有；不抢焦点。与短回答气泡的分流条件和两种界面的视觉方案在实施规格中确定 |
-| `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；V1 请求/响应形状不变；服务端提示词改为 system 人格 + 任务模板；仍只收文本；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
+| `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；V1 请求/响应形状不变；服务端已将固定看山人格与五任务规则放在 system 消息，把确认文本放在 user 消息；仍只收文本；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
 | `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: UUID) -> ProviderAnswer`; 只由后端调用；最多 5 个密钥由 `server/.secrets/zhihu-agent-secrets.json` 在应用启动时加载；仅 401/403 按配置顺序尝试下一个密钥；限流、服务错误、网络错误、超时和无效响应立即失败；每次请求从首项开始；使用 `zhida-thinking-1p5` 非流式请求；messages 为 system 人格 + user 任务/材料；无图像分支；连接阶段超时 5 秒、单次 Provider 尝试绝对时限 60 秒、响应上限 1 MiB |
 
 Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户端只向自有服务发送确认后的问题及任务 UUID；服务端从被 Git 忽略的本地 JSON 文件读取最多 5 个 Access Secret。应用启动时校验配置，修改后重启生效；缺失/空配置时健康检查仍可用，问答返回配置错误。只有上游 401/403 会逐项回退，其他失败立即返回。客户端请求超过 30 秒时桌宠说明仍在等待并允许继续或停止；总请求最长 305 秒，Qt 界面不阻塞。上游成功时只提取 `choices[0].message.content`，不将 `reasoning_content` 展示为回答。以上自动化测试不证明知乎实际账号已获授权或真实接口调用成功。

@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 
 from ..errors import KnowledgeServiceError
-from ..prompt import build_provider_prompt
+from ..prompt import build_provider_messages
 
 ZHIHU_AGENT_URL = "https://developer.zhihu.com/v1/chat/completions"
 DEFAULT_MODEL = "zhida-thinking-1p5"
@@ -53,7 +53,7 @@ class ZhihuAgentAdapter:
 
         payload = {
             "model": self._model,
-            "messages": [{"role": "user", "content": build_provider_prompt(question)}],
+            "messages": build_provider_messages(question),
             "stream": False,
         }
         for secret in self._access_secrets:

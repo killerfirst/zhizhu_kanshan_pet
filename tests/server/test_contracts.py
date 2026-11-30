@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 from server.kanshan_api.contracts import AnswerRequest, AnswerResponse
-from server.kanshan_api.prompt import build_provider_prompt
+from server.kanshan_api.prompt import build_provider_messages
 
 
 def test_answer_request_normalizes_question_and_keeps_uuid_request_id():
@@ -33,12 +33,12 @@ def test_answer_response_rejects_blank_answer():
         AnswerResponse(request_id=uuid4(), answer=" \n ")
 
 
-def test_provider_prompt_contains_only_instruction_and_confirmed_question():
+def test_provider_messages_keep_confirmed_question_separate_from_instructions():
     question = "我已确认的问题"
 
-    prompt = build_provider_prompt(question)
+    messages = build_provider_messages(question)
 
-    assert "请用中文直接回答下面的问题" in prompt
-    assert prompt.endswith(f"用户问题：\n{question}")
-    assert "截图" not in prompt
-    assert "OCR" not in prompt
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert messages[1]["content"] == question
+    assert "看山" in messages[0]["content"]
+    assert question not in messages[0]["content"]
