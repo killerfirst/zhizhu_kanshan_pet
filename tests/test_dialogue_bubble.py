@@ -10,6 +10,43 @@ def make_bubble(qt_app):
     return bubble
 
 
+def test_answer_fit_uses_the_same_single_page_boundary_without_changing_window(qt_app):
+    bubble = make_bubble(qt_app)
+    area = QRect(0, 0, 1000, 800)
+    try:
+        text = "简短回答。"
+        assert bubble.fits_answer_on_one_page(text, area)
+        assert not bubble.isVisible()
+        assert not any(timer.isActive() for timer in bubble.findChildren(QTimer))
+        bubble.show_message(text, kind="answer")
+        assert bubble._pages == (text,)
+        before = (bubble.isVisible(), bubble._pages, bubble._typing_timer.isActive())
+        assert not bubble.fits_answer_on_one_page("", area)
+        assert not bubble.fits_answer_on_one_page("短答", QRect(0, 0, 300, 72))
+        assert not bubble.fits_answer_on_one_page("很长的连续说明。" * 50, area)
+        assert not bubble.fits_answer_on_one_page("连续说明。" * 20, QRect(0, 0, 260, 150))
+        assert (bubble.isVisible(), bubble._pages, bubble._typing_timer.isActive()) == before
+    finally:
+        bubble.close()
+
+
+def test_answer_uses_ten_line_page_while_local_dialogue_keeps_four(qt_app):
+    bubble = make_bubble(qt_app)
+    area = QRect(0, 0, 1000, 800)
+    ten_lines = "\n".join(f"第{index}行" for index in range(1, 11))
+    eleven_lines = ten_lines + "\n第11行"
+    try:
+        assert bubble.fits_answer_on_one_page(ten_lines, area)
+        assert not bubble.fits_answer_on_one_page(eleven_lines, area)
+        bubble.show_message(ten_lines, kind="answer")
+        assert bubble._pages == (ten_lines,)
+        bubble.dismiss()
+        bubble.show_message(ten_lines, kind="interaction")
+        assert len(bubble._pages) == 3
+    finally:
+        bubble.close()
+
+
 def test_comic_window_sizes_from_full_text_and_stays_stable_while_typing(qt_app):
     bubble = make_bubble(qt_app)
     try:
@@ -34,7 +71,7 @@ def test_comic_window_sizes_from_full_text_and_stays_stable_while_typing(qt_app)
 def test_typewriter_pages_and_answer_lifecycle(qt_app):
     bubble = make_bubble(qt_app)
     try:
-        bubble.show_message("答" * 180, kind="answer")
+        bubble.show_message("答" * 500, kind="answer")
         label = bubble.findChild(QLabel)
         buttons = bubble.findChildren(QPushButton)
         next_button = next(button for button in buttons if button.text() == "下一页")

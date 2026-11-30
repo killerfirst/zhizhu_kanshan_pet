@@ -35,6 +35,20 @@ def test_menu_action_emits_action_name(qt_app):
     assert received == ["截图历史"]
 
 
+def test_current_answer_action_starts_disabled_and_emits_when_enabled(qt_app):
+    menu = PetActionMenu()
+    try:
+        button = next(button for button in menu.buttons if button.text() == "查看当前回答")
+        assert not button.isEnabled()
+        received = []
+        menu.action_triggered.connect(received.append)
+        menu.set_action_enabled("查看当前回答", True)
+        button.click()
+        assert received == ["查看当前回答"]
+    finally:
+        menu.close()
+
+
 def test_clicking_another_window_dismisses_popup(qt_app):
     menu = PetActionMenu()
     other = QWidget()

@@ -88,11 +88,7 @@ class DialogueBubble(QWidget):
         self._kind = kind
         self._task_id = task_id
         metrics = self._label.fontMetrics()
-        width_limit = max(1, min(360, self._available.width() - 34))
-        longest = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=0)
-        self._body_width = min(width_limit, max(min(140, width_limit), longest))
-        line_limit = max(1, min(4, (self._available.height() - 70) // metrics.lineSpacing()))
-        self._pages = paginate_text(text, metrics, self._body_width, line_limit)
+        self._body_width, self._pages = self._layout_pages(text, self._available, kind=kind)
         self._page_index = 0
         max_lines = max(len(wrapped_lines(page, metrics, self._body_width)) for page in self._pages)
         shell_height = min(self._available.height(), 70 + max_lines * metrics.lineSpacing())
@@ -102,6 +98,32 @@ class DialogueBubble(QWidget):
         self._start_page()
         self._place()
         self.show()
+
+    def fits_answer_on_one_page(self, text: str, available: QRect) -> bool:
+        """Measure with the exact pagination used by show_message, without showing it."""
+        if (
+            not text.strip()
+            or available.isEmpty()
+            or available.height() < 70 + self._label.fontMetrics().lineSpacing()
+        ):
+            return False
+        _, pages = self._layout_pages(text, available, kind="answer")
+        return len(pages) == 1
+
+    def _layout_pages(
+        self,
+        text: str,
+        available: QRect,
+        *,
+        kind: Literal["interaction", "answer", "feedback", "status"],
+    ) -> tuple[int, tuple[str, ...]]:
+        metrics = self._label.fontMetrics()
+        width_limit = max(1, min(360, available.width() - 34))
+        longest = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=0)
+        body_width = min(width_limit, max(min(140, width_limit), longest))
+        max_lines = 10 if kind == "answer" else 4
+        line_limit = max(1, min(max_lines, (available.height() - 70) // metrics.lineSpacing()))
+        return body_width, paginate_text(text, metrics, body_width, line_limit)
 
     def reposition(self, anchor_rect: QRect, available: QRect) -> None:
         self._anchor = QRect(anchor_rect)

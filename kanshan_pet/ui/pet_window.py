@@ -12,11 +12,13 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from kanshan_pet.domain.animation_state import animation_for_task
-from kanshan_pet.domain.question import KnowledgeError
+from kanshan_pet.domain.question import Answer, KnowledgeError
 from kanshan_pet.domain.task import TaskState
 
 from .animation_catalog import CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
+from .answer_card import AnswerCard
+from .answer_display import choose_answer_surface
 from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
@@ -97,6 +99,8 @@ class PetWindow(QWidget):
             if history_controller is not None:
                 history_controller.failed.connect(self._show_history_error)
         self._bubble = DialogueBubble(self)
+        self._answer_card: AnswerCard | None = None
+        self._current_answer: Answer | None = None
         self._dialogue_rng = random.Random()
         self._press_local: QPoint | None = None
         self._press_global: QPoint | None = None
@@ -257,6 +261,8 @@ class PetWindow(QWidget):
             return
         if self._closed:
             return
+        if state_value in {"capturing", "cancelled", "failed"}:
+            self._clear_current_answer()
         if state_value not in {"answer_ready", "failed"}:
             self._terminal_reaction_played = None
         if state_value == "capturing":
@@ -326,10 +332,57 @@ class PetWindow(QWidget):
             return
         if self._question_panel is not None and str(self._question_panel.source_task_id) != task_id:
             return
+        if self._current_answer == answer:
+            return
         if self._question_panel is not None:
             self._question_panel.hide()
         self._bubble.dismiss()
-        self.show_message(answer.text, kind="answer", task_id=task_id)
+        screen = (
+            QGuiApplication.screenAt(self.geometry().center())
+            or self.screen()
+            or QGuiApplication.primaryScreen()
+        )
+        available = screen.availableGeometry() if screen is not None else QRect()
+        if (
+            choose_answer_surface(
+                answer.text,
+                fits_one_bubble_page=self._bubble.fits_answer_on_one_page(answer.text, available),
+            )
+            == "bubble"
+        ):
+            self._clear_current_answer()
+            self.show_message(answer.text, kind="answer", task_id=task_id)
+            return
+        self._current_answer = answer
+        if self._answer_card is None:
+            self._answer_card = AnswerCard(self)
+        self._menu.set_action_enabled("查看当前回答", True)
+        self._answer_card.show_answer(answer.text, self.geometry(), available)
+
+    def _open_current_answer(self) -> None:
+        if self._closed or self._current_answer is None:
+            return
+        controller = getattr(self._app_controller, "question_controller", None)
+        if controller is not None and (
+            controller.task_id != self._current_answer.task_id
+            or controller.state != TaskState.ANSWER_READY
+        ):
+            self._clear_current_answer()
+            return
+        screen = (
+            QGuiApplication.screenAt(self.geometry().center())
+            or self.screen()
+            or QGuiApplication.primaryScreen()
+        )
+        available = screen.availableGeometry() if screen is not None else QRect()
+        if self._answer_card is not None:
+            self._answer_card.show_answer(self._current_answer.text, self.geometry(), available)
+
+    def _clear_current_answer(self) -> None:
+        self._current_answer = None
+        self._menu.set_action_enabled("查看当前回答", False)
+        if self._answer_card is not None:
+            self._answer_card.hide_card()
 
     def _show_no_text_feedback(self, task_id) -> None:
         if not self._closed and self._is_current_task(task_id):
@@ -352,6 +405,18 @@ class PetWindow(QWidget):
             )
             if screen is not None:
                 self._bubble.reposition(self.geometry(), screen.availableGeometry())
+        if (
+            hasattr(self, "_answer_card")
+            and self._answer_card is not None
+            and self._answer_card.isVisible()
+        ):
+            screen = (
+                QGuiApplication.screenAt(self.geometry().center())
+                or self.screen()
+                or QGuiApplication.primaryScreen()
+            )
+            if screen is not None:
+                self._answer_card.reposition(self.geometry(), screen.availableGeometry())
         super().moveEvent(event)
 
     def _play_state(self, state: str) -> None:
@@ -455,6 +520,9 @@ class PetWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self._closed = True
+        self._clear_current_answer()
+        if self._answer_card is not None:
+            self._answer_card.close()
         if self._app_controller is not None:
             self._app_controller.shutdown()
         if self._question_panel is not None:
@@ -475,6 +543,8 @@ class PetWindow(QWidget):
             self.close()
         elif action == "\u622a\u56fe\u8bc6\u522b" and self._app_controller is not None:
             self._app_controller.begin_capture()
+        elif action == "查看当前回答":
+            self._open_current_answer()
         elif action == "\u622a\u56fe\u5386\u53f2" and self._app_controller is not None:
             history = getattr(self._app_controller, "history_controller", None)
             if history is not None:

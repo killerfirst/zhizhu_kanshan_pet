@@ -4,6 +4,19 @@ import pytest
 from server.kanshan_api.prompt import build_provider_messages
 
 
+def test_system_guidance_uses_plain_text_for_simple_answers_without_limiting_complex_ones():
+    question = "识别材料：\n颜色：蓝色\n补充问题：\n材料中的颜色是什么？"
+    messages = build_provider_messages(question)
+
+    guidance = messages[0]["content"]
+    assert "简单问题" in guidance
+    assert "单段纯文本" in guidance
+    assert "不使用 Markdown" in guidance
+    assert "代码、表格" in guidance
+    assert "不省略必要条件" in guidance
+    assert messages[1] == {"role": "user", "content": question}
+
+
 def test_messages_keep_system_separate_from_confirmed_user_text():
     question = "  任务：解释\n识别材料：\ndef f():\n    return 1\n补充问题：\n它返回什么？  "
 

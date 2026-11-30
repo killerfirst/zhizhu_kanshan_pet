@@ -8,12 +8,13 @@ import pytest
 from kanshan_pet.domain.task import TaskState
 from kanshan_pet.ui.animation_catalog import load_catalog
 from kanshan_pet.ui.animation_player import AnimationPlayer
+from kanshan_pet.ui.answer_card import AnswerCard
 from kanshan_pet.ui.dialogue_bubble import DialogueBubble
 from kanshan_pet.ui.pet_window import PetWindow
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QMouseEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication
 
 
 @pytest.fixture
@@ -109,7 +110,7 @@ def test_context_menu_opens_history_window(qt_app, tmp_path):
             pass
 
     pet = PetWindow(app_controller=FakeController())
-    pet._menu.buttons[1].click()
+    pet._menu._buttons_by_label["截图历史"].click()
     qt_app.processEvents()
     assert pet._history_window is not None
     assert pet._history_window.isVisible()
@@ -940,7 +941,7 @@ def test_close_stops_gif_and_all_window_timers(window, qt_app):
     assert not any(timer.isActive() for timer in window.findChildren(QTimer))
 
 
-def test_confirmed_question_reaches_plain_answer_bubble(qt_app):
+def test_confirmed_long_answer_reaches_result_card(qt_app):
     from kanshan_pet.domain.question import Answer, QuestionContextDraft
 
     class FakeController(QObject):
@@ -988,19 +989,109 @@ def test_confirmed_question_reaches_plain_answer_bubble(qt_app):
     controller.answer_ready.emit(str(task_id), Answer(task_id=task_id, text=answer_text))
 
     bubble = pet.findChild(DialogueBubble)
-    assert bubble.isVisible()
-    assert bubble.message_kind == "answer"
-    assert "".join(bubble._pages) == answer_text
-    assert bubble.findChild(QLabel).text() == ""
+    card = pet.findChild(AnswerCard)
+    assert card is not None and card.isVisible()
+    assert card.view.raw_text == answer_text
+    assert not bubble.isVisible()
     assert not pet._question_panel.isVisible()
-    bubble._type_one()
-    assert bubble.findChild(QLabel).text() == "完"
-    bubble._next.click()
-    assert bubble._page_index == 0
-    assert len(bubble.findChild(QLabel).text()) > 1
     pet.close()
+    assert not card.isVisible()
     assert not bubble.isVisible()
     assert not bubble._typing_timer.isActive()
+
+
+class AnswerStateController(StatefulController):
+    answer_ready = Signal(str, object)
+
+
+def test_short_answer_stays_in_single_bubble_and_has_no_reopen_entry(qt_app):
+    from kanshan_pet.domain.question import Answer, QuestionContextDraft
+
+    controller = AnswerStateController()
+    pet = PetWindow(controller)
+    task_id = uuid4()
+    try:
+        controller.change(TaskState.REVIEW_REQUIRED, task_id)
+        controller.review_ready.emit(
+            str(task_id), QuestionContextDraft(source_task_id=task_id, text="问题")
+        )
+        controller.change(TaskState.ANSWER_READY)
+        controller.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="简短结论。"))
+        assert pet._bubble.message_kind == "answer"
+        assert pet._bubble._pages == ("简短结论。",)
+        assert pet.findChild(AnswerCard) is None
+        assert not pet._menu._buttons_by_label["查看当前回答"].isEnabled()
+    finally:
+        pet.close()
+
+
+def test_current_card_reopens_and_new_task_invalidates_old_answer(qt_app):
+    from kanshan_pet.domain.question import Answer, QuestionContextDraft
+
+    controller = AnswerStateController()
+    pet = PetWindow(controller)
+    first = uuid4()
+    second = uuid4()
+    try:
+        controller.change(TaskState.REVIEW_REQUIRED, first)
+        controller.review_ready.emit(
+            str(first), QuestionContextDraft(source_task_id=first, text="问题")
+        )
+        controller.change(TaskState.ANSWER_READY)
+        controller.answer_ready.emit(
+            str(first), Answer(task_id=first, text="```python\nprint(1)\n```")
+        )
+        card = pet.findChild(AnswerCard)
+        assert card is not None and card.isVisible()
+        card.hide_card()
+        assert pet._menu._buttons_by_label["查看当前回答"].isEnabled()
+        pet._menu._buttons_by_label["查看当前回答"].click()
+        assert card.isVisible()
+        controller.change(TaskState.CAPTURING, second)
+        assert not card.isVisible()
+        assert not pet._menu._buttons_by_label["查看当前回答"].isEnabled()
+        controller.answer_ready.emit(str(first), Answer(task_id=first, text="旧回答"))
+        assert not card.isVisible()
+        assert pet._bubble.message_kind == "status"
+    finally:
+        pet.close()
+
+
+@pytest.mark.parametrize("terminal_state", [TaskState.FAILED, TaskState.CANCELLED])
+def test_duplicate_answer_preserves_selection_and_terminal_state_clears_card(
+    qt_app, terminal_state
+):
+    from kanshan_pet.domain.question import Answer, QuestionContextDraft
+
+    controller = AnswerStateController()
+    pet = PetWindow(controller)
+    task_id = uuid4()
+    try:
+        controller.change(TaskState.REVIEW_REQUIRED, task_id)
+        controller.review_ready.emit(
+            str(task_id), QuestionContextDraft(source_task_id=task_id, text="问题")
+        )
+        controller.change(TaskState.ANSWER_READY)
+        answer = Answer(task_id=task_id, text="```text\nfirst\n```\n\nsecond")
+        controller.answer_ready.emit(str(task_id), answer)
+        card = pet.findChild(AnswerCard)
+        cursor = card.view.textCursor()
+        cursor.setPosition(0)
+        cursor.setPosition(5, cursor.MoveMode.KeepAnchor)
+        card.view.setTextCursor(cursor)
+        selected = card.view.textCursor().selectedText()
+        controller.answer_ready.emit(str(task_id), answer)
+        assert card.view.textCursor().selectedText() == selected
+        controller.change(terminal_state)
+        assert not card.isVisible()
+        assert not pet._menu._buttons_by_label["查看当前回答"].isEnabled()
+        pet._menu.action_triggered.emit("查看当前回答")
+        assert not card.isVisible()
+        pet.close()
+        controller.answer_ready.emit(str(task_id), answer)
+        assert not card.isVisible()
+    finally:
+        pet.close()
 
 
 def test_review_advice_reaches_existing_confirmation_only_after_click(qt_app):

@@ -38,6 +38,7 @@ class PetActionMenu(QWidget):
                 "\u77e5\u8bc6\u8f85\u52a9",
                 (
                     ("\u622a\u56fe\u8bc6\u522b", True),
+                    ("查看当前回答", False),
                     ("\u622a\u56fe\u5386\u53f2", True),
                 ),
             ),

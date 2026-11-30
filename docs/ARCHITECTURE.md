@@ -4,6 +4,7 @@
 > 范围：作为后续初始化与分阶段实现的架构依据；未决事项仍须验证或另行审查，不因本文获批而自动确定。
 > 2026-11-26 更新：Phase 03 核心体验与 Phase 04 桌宠表现/装扮/菜单已选为当前功能路线；具体回答分流规则、视觉设计及新增接口仍须在任务规格中审查。各项增补按对应任务状态实施，不改变已批准的核心边界。
 > 2026-11-29 更新：03.4 服务端 system 人格 + user 确认文本消息已实现并通过本地假上游契约测试；用户已确认人工验收通过。可归档的真实模型回答样本和独立盲评仍待补齐。
+> 2026-11-30 更新：03.6 用户批准回答气泡单页最多十行，普通互动/反馈/状态仍最多四行；`fits_answer_on_one_page` 与 `show_message(kind="answer")` 共用同一度量。服务端 system 人格提示词加入简单问题优先单段纯文本、复杂回答按需 Markdown 的格式指导，不修改已确认 user 文本、V1 API、任务所有权或第三方调用次数。用户已确认 03.6 人工验收通过；分档与逐题证据未提供，见 `docs/reports/answer-display.md`。
 
 ## 1. 依据、决策状态与范围
 
@@ -117,7 +118,7 @@ flowchart LR
 | `PetActionMenu`（Phase 04 扩展） | 分组/子菜单：截图识别、历史、装扮、待机、设置、退出 | 保留动作标签契约；装扮/待机子菜单显示当前项；非法装扮显示原因 |
 | `PetSettingsDialog`（Phase 04，新） | 最小设置：装扮、默认待机、待机小动作 | 关闭即保存；只读写 `PetPreferences`；不做完整设置/主题编辑器 |
 | `ScreenshotHistoryWindow`（Phase 04.5 扩展） | 截图历史列表带缩略图 | 只通过 `HistoryController` 读取；缩略图缺失可重建；删除/90 天一致 |
-| `AnswerCard`（Phase 03.6，新） | 长回答阅读面 | Markdown 子集、滚动、选中/复制、关闭/重开；`PetWindow` 持有；不抢焦点。与短回答气泡的分流条件和两种界面的视觉方案在实施规格中确定 |
+| `AnswerCard`（Phase 03.6，已实现且获用户人工验收确认） | 长回答阅读面 | `show_answer` / `reposition` / `copy_full_answer` / `hide_card`；Qt 只读 Markdown、滚动、选中/复制、关闭/重开；`PetWindow` 持有；显示不主动激活，点击正文后可聚焦。分流与视觉依据见 `docs/design/ANSWER-DISPLAY.md`、`.scratch/answer_show/SPEC.md` |
 | `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；V1 请求/响应形状不变；服务端已将固定看山人格与五任务规则放在 system 消息，把确认文本放在 user 消息；仍只收文本；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
 | `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: UUID) -> ProviderAnswer`; 只由后端调用；最多 5 个密钥由 `server/.secrets/zhihu-agent-secrets.json` 在应用启动时加载；仅 401/403 按配置顺序尝试下一个密钥；限流、服务错误、网络错误、超时和无效响应立即失败；每次请求从首项开始；使用 `zhida-thinking-1p5` 非流式请求；messages 为 system 人格 + user 任务/材料；无图像分支；连接阶段超时 5 秒、单次 Provider 尝试绝对时限 60 秒、响应上限 1 MiB |
 
@@ -139,7 +140,7 @@ Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户�
 
 - `PetWindow` 仍是单个角色窗口，负责鼠标输入与本地角色状态。真实拖拽释放时可调用纯位置计算，根据当前屏幕可用区域和已批准阈值决定贴边；点击、拖拽中断和程序关闭不得触发吸附。吸附仅改变 UI 位置，不改变 GIF 素材、OCR 或后端接口。
 - 由 `PetWindow` 持有并关闭一个独立 `DialogueBubble` 顶层 Qt 窗口，避免把文字塞进固定 128×128 的角色窗口。它负责漫画风格绘制、文本度量/分页、逐字显示、跟随定位、隐藏和定时器释放；所有 QWidget 操作限定 GUI 线程。用户已确认本轮 Windows 人工验收通过；本次收尾未重复执行。
-- UI 展示入口 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback"] = "interaction") -> None` 用于本地固定台词、反馈和纯文字回答；`QuestionController` 校验为当前任务的 `answer_ready(task_id, answer)` 由 `PetWindow` 通过该入口交给原 `DialogueBubble`。回答期间日常互动台词不抢占；当前任务的 `feedback` 可替换旧气泡，并在显示期间不被日常互动覆盖。回答到达时可接管长等待反馈。对话框不接收原图、不发送网络请求，不自行判定问答任务有效性；新消息替换旧消息时停止旧的逐字与翻页状态。当前问答接线见 `.scratch/server/SPEC.md` 和 `docs/reports/server-answer-integration.md`。
+- UI 展示入口 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback", "status"] = "interaction", task_id: str | None = None) -> None` 用于本地台词、任务反馈及短纯文字回答；`QuestionController` 校验为当前任务的 `answer_ready(task_id, answer)` 经 `AppController` 到 `PetWindow._show_answer`，后者保留现有任务有效性检查，再按结构与 `DialogueBubble.fits_answer_on_one_page` 的实际分页能力分流。短答进入原气泡；长答进入唯一按需创建的 `AnswerCard`。只有当前卡片答案作为 `Answer | None` 保存在 `PetWindow` 内，菜单“查看当前回答”用于本次应用会话重开；新任务、失败、取消及关闭窗口清理卡片与入口。卡片只负责展示，不拥有问答状态或进程。回答到达时可接管长等待反馈；日常台词不抢占回答气泡。当前问答接线见 `.scratch/server/SPEC.md` 和 `docs/reports/server-answer-integration.md`，03.6 实施证据见 `docs/reports/answer-display.md`。
 - 本地日常台词选择是 UI 内的有限、可测试互动策略；按 click/drag_release 选择各自台词池并以既有随机概率触发，不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
 
 ### OCR 质量反馈增补（产品需求及默认提示阈值已批准）

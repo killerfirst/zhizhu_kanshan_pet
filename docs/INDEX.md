@@ -22,6 +22,7 @@
 | [reports/server-answer-integration.md](reports/server-answer-integration.md) | 用户确认问答链路、FastAPI/知乎适配器、Uvicorn 本地 HTTP 冒烟及自动化验证证据 | 审查 Server 问答接入时 |
 | [reports/change-personality.md](reports/change-personality.md) | 已获用户人工验收的 03.4 实现、消息契约、测试及待补的模型效果证据 | 审查 03.4 交付或后续人格效果验证时 |
 | [reports/task-feedback.md](reports/task-feedback.md) | 已获用户人工验收的 03.5 任务状态反馈、自动化验证和证据边界 | 审查状态反馈交付或动画扩展时 |
+| [reports/answer-display.md](reports/answer-display.md) | 03.6 回答分流、结果卡、自动化证据、用户人工验收确认及未归档的分档证据 | 审查 03.6 交付或追补验收证据时 |
 | [../.scratch/move/SPEC.md](../.scratch/move/SPEC.md) | 已批准的 03.5 状态反馈需求、范围、GIF 要求和验收标准 | 审查 03.5 范围时 |
 | [../.scratch/move/REUSE.md](../.scratch/move/REUSE.md) | 已批准的 03.5 开源研究与复用分类 | 核对参考实现、许可和复用边界时 |
 | [../.scratch/move/PLAN.md](../.scratch/move/PLAN.md) | 已批准的 03.5 TDD 实施顺序与验收计划 | 核对实现顺序与测试覆盖时 |
@@ -34,7 +35,11 @@
 | [../.scratch/change_personality/PLAN.md](../.scratch/change_personality/PLAN.md) | 已批准的 03.4 实施顺序与测试计划 | 审查实施步骤和测试覆盖时 |
 | [../.scratch/change_personality/HANDOFF.md](../.scratch/change_personality/HANDOFF.md) | 03.4 已验收状态、测试结果与剩余证据边界 | 恢复任务或核对验收状态时 |
 | [design/UX-FLOW.md](design/UX-FLOW.md) | 截图问答当前流程、用户控制点、反馈和恢复设计（区分已实现与建议） | 设计意图建议、任务反馈及回答展示时 |
-| [design/ANSWER-DISPLAY.md](design/ANSWER-DISPLAY.md) | 短回答气泡/长回答卡的候选分流、视觉与操作规格（待 03.6 实现验证） | 实施回答分流/结果卡或执行 03.8 体验验收时 |
+| [design/ANSWER-DISPLAY.md](design/ANSWER-DISPLAY.md) | 短回答气泡/长回答卡的已批准设计基线及 03.6 十行气泡补充 | 复核回答展示或执行 03.8 体验验收时 |
+| [../.scratch/answer_show/SPEC.md](../.scratch/answer_show/SPEC.md) | 已批准的 03.6 回答展示目标、范围、接口边界与验收标准 | 审查或实施 03.6 时 |
+| [../.scratch/answer_show/REUSE.md](../.scratch/answer_show/REUSE.md) | 已批准的 03.6 开源源码、依赖闭包、进程生命周期与复用分类 | 审查 03.6 复用方案和制定实施计划时 |
+| [../.scratch/answer_show/PLAN.md](../.scratch/answer_show/PLAN.md) | 已批准的 03.6 回答展示 TDD 实施顺序、接口与验收计划 | 实施 03.6 或核对测试覆盖时 |
+| [../.scratch/answer_show/HANDOFF.md](../.scratch/answer_show/HANDOFF.md) | 03.6 实际改动、未提交状态、验证结果与用户验收确认 | 恢复任务或审查 03.6 时 |
 | [../.scratch/answer_and_personality/SPEC.md](../.scratch/answer_and_personality/SPEC.md) | 03.1 回答与交互设计任务范围及验收标准 | 审查 03.1 范围或核对设计产出时 |
 | [../.scratch/answer_and_personality/REUSE.md](../.scratch/answer_and_personality/REUSE.md) | 参考 dsh-pet-indesktop 的人格、截图问答和展示设计及复用边界 | 核对 03.1 开源参考范围时 |
 | [../.scratch/answer_and_personality/REVIEW-EVIDENCE.md](../.scratch/answer_and_personality/REVIEW-EVIDENCE.md) | 03.1 设计事实基线、样本矩阵、评审限制与走查证据 | 审查人格样本、分流依据和设计验证状态时 |
