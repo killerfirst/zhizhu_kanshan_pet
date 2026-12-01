@@ -87,11 +87,11 @@ OCR 质量反馈的 Windows 人工验收已通过：空结果重拍提示、低�
 
 ### 替换和增加动画
 
-当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。
+当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。04.1 定义的 v2 独立装扮包放在 `outfits/<outfit_id>/`，每包有自己的 `manifest.json` 和 `animations/`；用户已确认 04.1 人工验收通过，逐项实机记录未提供。当前应用仍只加载根目录 v1 包，自动发现与切换留到 04.2。v2 可选 `feeding_wait` 与 `chewing` 目前只是素材状态，不会触发投喂。格式、字段和同包回退见 [装扮包格式](docs/design/OUTFIT-PACK.md) 与 [动画状态](docs/design/ANIMATION-STATES.md)，验收证据边界见 [04.1 交付报告](docs/reports/outfit-pack-format.md)。
 
 - **替换现有动画**：用新的透明 GIF 替换同名文件，或修改对应 `file` 文件名。按 GIF 原画布像素更新 `source_box: [x, y, width, height]`，确保覆盖所有帧；`clicked`、`answering`、`error` 等一次性动作还要设置足够播放完整动作的 `max_duration_ms`。重启桌宠查看效果。
 - **增加同一动作的动画**：把新 GIF 放进 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下，进入该状态时会轮换播放；变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数 `idle_action_interval_ms`。
-- **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。先在 `kanshan_pet/ui/animation_catalog.py` 允许新动作名；任务动作改 `kanshan_pet/domain/animation_state.py` 的 `animation_for_task()`，点击、拖拽改 `kanshan_pet/ui/pet_window.py` 的鼠标事件方法和 `_play_state()` 调用，并补测试。新增业务阶段须先按架构流程审查；多套装扮切换仍属 04.1/04.2 后续任务。
+- **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。状态名契约在 `kanshan_pet/domain/outfit.py`；任务动作映射在 `kanshan_pet/domain/animation_state.py`，点击、拖拽由 `kanshan_pet/ui/pet_window.py` 的事件方法触发，并须补测试。新增业务阶段先按架构流程审查；多套装扮发现与切换仍属 04.2。
 
 改动后运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py tests/test_task_feedback.py`，再在 Windows 桌面检查动作、透明区域、点击拖拽和退出。更多实现与验收边界见 [03.5 交付记录](docs/reports/task-feedback.md)。
 

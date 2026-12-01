@@ -1058,6 +1058,39 @@ def test_close_stops_gif_and_all_window_timers(window, qt_app):
     assert not any(timer.isActive() for timer in window.findChildren(QTimer))
 
 
+def test_v2_optional_gif_removed_after_load_falls_back_and_closes(qt_app, monkeypatch, tmp_path):
+    from kanshan_pet.ui import pet_window
+    from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST
+    from tests.test_outfit_catalog import change_manifest, make_outfit
+
+    manifest = make_outfit(tmp_path, full=True)
+    shutil.copyfile(
+        DEFAULT_MANIFEST.parent / "animations" / "thinking.gif",
+        manifest.parent / "animations" / "feeding_wait.gif",
+    )
+    change_manifest(
+        manifest,
+        lambda raw: raw["animations"]["feeding_wait"].update(file="feeding_wait.gif"),
+    )
+    catalog = load_catalog(manifest)
+    (manifest.parent / "animations" / "feeding_wait.gif").unlink()
+    monkeypatch.setattr(pet_window, "load_catalog", lambda: catalog)
+    pet = PetWindow()
+    pet.show()
+    qt_app.processEvents()
+    player = pet.findChild(AnimationPlayer)
+    try:
+        pet._play_state("feeding_wait")
+        qt_app.processEvents()
+        assert player.active_name == "idle"
+        assert pet.grab().toImage().pixelColor(64, 64).alpha() > 0
+    finally:
+        pet.close()
+    qt_app.processEvents()
+    assert not player.is_playing
+    assert not any(timer.isActive() for timer in pet.findChildren(QTimer))
+
+
 def test_confirmed_long_answer_reaches_result_card(qt_app):
     from kanshan_pet.domain.question import Answer, QuestionContextDraft
 

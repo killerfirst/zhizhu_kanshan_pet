@@ -328,3 +328,26 @@ def test_player_switches_without_leaving_old_movie_running(qt_app):
     assert idle_movie.state() == idle_movie.MovieState.NotRunning
     player.stop()
     assert not player.is_playing
+
+
+def test_v2_feeding_states_play_and_release_movie(qt_app, tmp_path):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+    from kanshan_pet.ui.animation_player import AnimationPlayer
+    from tests.test_outfit_catalog import make_outfit
+
+    catalog = load_catalog(make_outfit(tmp_path, full=True))
+    player = AnimationPlayer()
+    finished = QSignalSpy(player.finished)
+    try:
+        assert player.play("feeding_wait", catalog.animations["feeding_wait"])
+        qt_app.processEvents()
+        assert player.active_name == "feeding_wait"
+        assert player.is_playing
+        assert player.play("chewing", catalog.animations["chewing"])
+        assert finished.wait(2000)
+        assert finished.at(0)[0] == "chewing"
+        assert not player.is_playing
+    finally:
+        player.stop()
+    assert not player._end_of_cycle.isActive()
+    assert not player._watchdog.isActive()

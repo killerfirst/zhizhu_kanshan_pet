@@ -3,30 +3,20 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QImageReader
 
+from kanshan_pet.domain.outfit import (
+    CORE_STATES,
+    OPTIONAL_STATES,
+    AnimationSpec,
+    CharacterCatalog,
+)
+
 DEFAULT_MANIFEST = Path(__file__).parents[1] / "assets/characters/kanshan/manifest.json"
-
-
-@dataclass(frozen=True)
-class AnimationSpec:
-    path: Path
-    repeat: bool
-    source_box: QRect
-    max_duration_ms: int
-
-
-@dataclass(frozen=True)
-class CharacterCatalog:
-    display_size: int
-    animations: dict[str, AnimationSpec]
-    variants: dict[str, tuple[AnimationSpec, ...]]
-    idle_actions: tuple[AnimationSpec, ...]
-    idle_action_interval_ms: int
 
 
 def _animation_spec(raw: dict, animations_dir: Path) -> AnimationSpec:
@@ -40,10 +30,12 @@ def _animation_spec(raw: dict, animations_dir: Path) -> AnimationSpec:
     ):
         raise ValueError("invalid animation path")
     path = animations_dir / filename
+    if not path.resolve().is_relative_to(animations_dir.resolve()):
+        raise ValueError(f"invalid animation path: {filename}")
     if not path.is_file():
         raise ValueError(f"missing animation file: {filename}")
     reader = QImageReader(str(path))
-    if not reader.canRead() or reader.imageCount() < 1:
+    if not reader.canRead() or bytes(reader.format()).lower() != b"gif" or reader.imageCount() < 1:
         raise ValueError(f"invalid animation file: {filename}")
     box = raw.get("source_box")
     if not isinstance(box, list) or len(box) != 4 or any(type(v) is not int for v in box):
@@ -72,7 +64,9 @@ def _animation_spec(raw: dict, animations_dir: Path) -> AnimationSpec:
     return AnimationSpec(path, repeat, QRect(x, y, width, height), max_duration_ms)
 
 
-def load_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
+def load_catalog(
+    manifest: Path = DEFAULT_MANIFEST, *, expected_display_size: int | None = None
+) -> CharacterCatalog:
     """Load only GIFs inside this character pack; raise on invalid configuration."""
     try:
         raw = json.loads(manifest.read_text(encoding="utf-8"))
@@ -80,21 +74,45 @@ def load_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
         raise ValueError(f"invalid character manifest: {manifest}") from exc
     if not isinstance(raw, dict):
         raise ValueError("invalid character manifest structure")
-    if raw.get("schema_version") != 1:
+    version = raw.get("schema_version")
+    if version not in (1, 2) or type(version) is not int:
         raise ValueError("unsupported character manifest version")
+    outfit_id = "classic"
+    display_name = "经典看山"
+    if version == 2:
+        if manifest.is_symlink() or manifest.parent.is_symlink() or manifest.parent.is_junction():
+            raise ValueError("invalid outfit path")
+        outfit_id = manifest.parent.name
+        if (
+            manifest.name != "manifest.json"
+            or manifest.parent.parent.name != "outfits"
+            or re.fullmatch(r"[a-z0-9][a-z0-9_-]*", outfit_id) is None
+            or outfit_id == "classic"
+        ):
+            raise ValueError("invalid outfit id or directory")
+        display_name = raw.get("display_name")
+        if not isinstance(display_name, str) or not display_name.strip():
+            raise ValueError("invalid display name")
+        display_name = display_name.strip()
     display_size = raw.get("display_size")
     if type(display_size) is not int or not 32 <= display_size <= 512:
         raise ValueError("invalid display size")
+    if expected_display_size is not None and display_size != expected_display_size:
+        raise ValueError("inconsistent display size")
     animations_dir = manifest.parent / "animations"
+    if animations_dir.is_symlink() or animations_dir.is_junction():
+        raise ValueError("invalid animation path: linked directory")
     entries = raw.get("animations")
-    required = {"idle", "clicked", "dragging"}
-    optional = {"reading", "thinking", "answering", "error"}
-    if (
-        not isinstance(entries, dict)
-        or not required <= set(entries)
-        or not set(entries) <= required | optional
-    ):
-        raise ValueError("idle, clicked and dragging animations are required")
+    required = CORE_STATES
+    optional = OPTIONAL_STATES if version == 2 else OPTIONAL_STATES - {"feeding_wait", "chewing"}
+    if not isinstance(entries, dict):
+        raise ValueError("invalid animations mapping")
+    missing = required - set(entries)
+    if missing:
+        raise ValueError(f"missing required animations: {', '.join(sorted(missing))}")
+    unknown = set(entries) - (required | optional)
+    if unknown:
+        raise ValueError(f"unknown animation states: {', '.join(sorted(map(str, unknown)))}")
     animations = {name: _animation_spec(spec, animations_dir) for name, spec in entries.items()}
     if (
         animations["clicked"].repeat
@@ -103,7 +121,12 @@ def load_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
         or any(
             not animations[name].repeat for name in ("reading", "thinking") if name in animations
         )
-        or any(animations[name].repeat for name in ("answering", "error") if name in animations)
+        or any(
+            animations[name].repeat
+            for name in ("answering", "error", "chewing")
+            if name in animations
+        )
+        or ("feeding_wait" in animations and not animations["feeding_wait"].repeat)
     ):
         raise ValueError("invalid action repeat policy")
     raw_variants = raw.get("variants", {})
@@ -126,4 +149,6 @@ def load_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
     idle_actions = tuple(_animation_spec(item, animations_dir) for item in actions)
     if any(spec.repeat for spec in idle_actions) or (idle_actions and interval <= 0):
         raise ValueError("idle actions must play once with a positive interval")
-    return CharacterCatalog(display_size, animations, variants, idle_actions, interval)
+    return CharacterCatalog(
+        display_size, animations, variants, idle_actions, interval, outfit_id, display_name
+    )

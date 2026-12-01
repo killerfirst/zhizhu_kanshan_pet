@@ -9,6 +9,13 @@
 | [../server/README.md](../server/README.md) | 服务端启动、Secret 配置与问答失败诊断代码的排查步骤 | 运行知识服务或处理 502/504 时 |
 | [../CONTEXT.md](../CONTEXT.md) | 产品背景、流程术语和当前状态 | 需要理解领域语义时 |
 | [../ROADMAP.md](../ROADMAP.md) | 当前功能开发路线与阶段进度：问答体验、装扮与菜单、连续问答和交付 | 规划后续实现或检查进度时 |
+| [design/OUTFIT-PACK.md](design/OUTFIT-PACK.md) | 04.1 v1/v2 装扮包目录、manifest、校验与同装扮回退契约 | 制作装扮素材或实施 04.2 切换时 |
+| [design/ANIMATION-STATES.md](design/ANIMATION-STATES.md) | 九种逻辑动画状态、循环规则与投喂素材预留 | 修改状态映射或准备 GIF 时 |
+| [../.scratch/dress-up pack/SPEC.md](../.scratch/dress-up%20pack/SPEC.md) | 已批准的 04.1 需求范围与验收标准 | 审查装扮包格式时 |
+| [../.scratch/dress-up pack/PLAN.md](../.scratch/dress-up%20pack/PLAN.md) | 已批准的 04.1 TDD 实施顺序、文件及验证计划 | 恢复或审查 04.1 实施时 |
+| [../.scratch/dress-up pack/REUSE.md](../.scratch/dress-up%20pack/REUSE.md) | 04.1 外部参考与本项目动画代码复用分类 | 核查来源、许可与复用边界时 |
+| [../.scratch/dress-up pack/HANDOFF.md](../.scratch/dress-up%20pack/HANDOFF.md) | 04.1 实际改动、测试结果、未提交状态与用户验收结论 | 恢复任务或检查交付状态时 |
+| [reports/outfit-pack-format.md](reports/outfit-pack-format.md) | 04.1 代码、测试、性能、用户验收结论及证据边界 | 审查装扮包格式交付时 |
 | [../.scratch/first_time/SPEC.md](../.scratch/first_time/SPEC.md) | 已批准且实现通过人工验收的 03.7 首次使用引导目标、范围与验收标准 | 审查首次使用引导时 |
 | [../.scratch/first_time/REUSE.md](../.scratch/first_time/REUSE.md) | 已批准的 03.7 开源复用评估：首启状态、桌宠引导、人格/任务问答边界和进程生命周期 | 审查复用方案或制定实施计划时 |
 | [../.scratch/first_time/PLAN.md](../.scratch/first_time/PLAN.md) | 已批准的 03.7 实施计划：本地状态、可操作引导、应用接线和逐步验收 | 审查实施方案与测试顺序时 |
