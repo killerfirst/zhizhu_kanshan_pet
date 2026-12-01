@@ -13,6 +13,20 @@ def test_menu_has_current_actions_and_disabled_future_placeholders(qt_app):
     menu.close()
 
 
+def test_idle_settings_entry_is_available_without_enabling_full_settings(qt_app):
+    menu = PetActionMenu()
+    try:
+        labels = {button.text(): button for button in menu.buttons}
+        assert "待机设置" in labels
+        assert not labels["设置"].isEnabled()
+        received = []
+        menu.action_triggered.connect(received.append)
+        labels["待机设置"].click()
+        assert received == ["待机设置"]
+    finally:
+        menu.close()
+
+
 def test_menu_positions_inside_available_screen_and_escape_closes(qt_app):
     menu = PetActionMenu()
     screen = qt_app.primaryScreen()

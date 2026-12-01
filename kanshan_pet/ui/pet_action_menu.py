@@ -47,6 +47,7 @@ class PetActionMenu(QWidget):
                 (
                     ("\u8bbe\u7f6e", False),
                     ("\u684c\u5ba0\u88c5\u626e", False),
+                    ("待机设置", True),
                 ),
             ),
             ("", (("\u9000\u51fa", True),)),

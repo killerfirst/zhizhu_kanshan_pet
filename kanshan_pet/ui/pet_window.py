@@ -16,6 +16,11 @@ from kanshan_pet.domain.outfit import resolve_animation
 from kanshan_pet.domain.question import Answer, KnowledgeError
 from kanshan_pet.domain.task import TaskState
 from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
+from kanshan_pet.infrastructure.preferences import (
+    PetPreferences,
+    PreferenceSaveError,
+    PreferenceStore,
+)
 
 from .animation_catalog import DEFAULT_MANIFEST, CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
@@ -25,6 +30,7 @@ from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
 from .first_time_guide import FirstTimeGuide
+from .idle_preference_picker import IdlePreferencePicker
 from .outfit_catalog_loader import OutfitCatalogLoader
 from .outfit_picker import OutfitPicker
 from .pet_action_menu import PetActionMenu
@@ -46,7 +52,9 @@ def _clamp_to_available(position: QPoint, available: QRect, size: QSize) -> QPoi
 class PetWindow(QWidget):
     """Own one pet animation player and the local mouse interactions."""
 
-    def __init__(self, app_controller=None) -> None:
+    def __init__(
+        self, app_controller=None, *, preference_store: PreferenceStore | None = None
+    ) -> None:
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -56,12 +64,37 @@ class PetWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
         self._outfit_loader = OutfitCatalogLoader(DEFAULT_MANIFEST.parent)
+        self._preference_store = preference_store or PreferenceStore()
+        loaded_preferences = self._preference_store.load()
+        preferences = loaded_preferences.preferences
+        startup_warning = ""
+        self._idle_variant = preferences.idle_variant
+        self._idle_actions_enabled = preferences.idle_actions_enabled
         self._switching_outfit = False
         try:
-            self._catalog: CharacterCatalog | None = load_catalog()
+            self._catalog: CharacterCatalog | None = (
+                self._outfit_loader.load(preferences.active_outfit)
+                if preferences.active_outfit != "classic"
+                else load_catalog()
+            )
         except ValueError as exc:
-            logger.warning("Character pack unavailable; using placeholder: %s", exc)
-            self._catalog = None
+            logger.warning("Saved outfit unavailable; using classic: %s", exc)
+            startup_warning = "已保存装扮不可用，已回退经典看山"
+            try:
+                self._catalog = load_catalog()
+            except ValueError as classic_exc:
+                logger.warning("Character pack unavailable; using placeholder: %s", classic_exc)
+                self._catalog = None
+            self._idle_variant = 0
+        if self._catalog is None or self._idle_variant > len(
+            self._catalog.variants.get("idle", ())
+        ):
+            if self._catalog is not None and self._idle_variant:
+                startup_warning = "已保存待机变体不可用，已回退基础待机"
+            self._idle_variant = 0
+        if loaded_preferences.status not in {"ok", "missing"}:
+            logger.warning("Pet preferences unavailable: %s", loaded_preferences.status)
+            startup_warning = "本地偏好不可用，已回退默认值；原文件未覆盖"
         display_size = self._catalog.display_size if self._catalog else 128
         self.setFixedSize(display_size, display_size)
         self._player = AnimationPlayer(self, display_size)
@@ -74,6 +107,7 @@ class PetWindow(QWidget):
         self._menu = PetActionMenu(self)
         self._menu.set_action_enabled("桌宠装扮", True)
         self._outfit_picker: OutfitPicker | None = None
+        self._idle_picker: IdlePreferencePicker | None = None
         self._app_controller = app_controller
         self._question_panel = None
         self._history_window = None
@@ -137,6 +171,11 @@ class PetWindow(QWidget):
         if screen is not None:
             area = screen.availableGeometry()
             self.move(area.right() - self.width() - 23, area.bottom() - self.height() - 23)
+        if startup_warning:
+            QTimer.singleShot(
+                0,
+                lambda: self._show_outfit_error(startup_warning) if not self._closed else None,
+            )
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -451,13 +490,15 @@ class PetWindow(QWidget):
         self._visual_state = state
         if self._catalog is not None:
             choices = (resolved,) + self._catalog.variants.get(state, ())
-            index = self._variant_indices.get(state, 0)
-            self._variant_indices[state] = index + 1
+            index = self._idle_variant if state == "idle" else self._variant_indices.get(state, 0)
+            if state != "idle":
+                self._variant_indices[state] = index + 1
             self._player.play(state, choices[index % len(choices)])
             if (
                 self._catalog is not None
                 and state == "idle"
                 and self._catalog.idle_actions
+                and self._idle_actions_enabled
                 and self._task_is_idle()
             ):
                 self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
@@ -470,6 +511,7 @@ class PetWindow(QWidget):
         if (
             self._closed
             or self._catalog is None
+            or not self._idle_actions_enabled
             or self._visual_state != "idle"
             or not self._task_is_idle()
         ):
@@ -581,6 +623,58 @@ class PetWindow(QWidget):
     def active_outfit_id(self) -> str:
         return self._catalog.outfit_id if self._catalog is not None else "classic"
 
+    @property
+    def idle_variant(self) -> int:
+        return self._idle_variant
+
+    @property
+    def idle_actions_enabled(self) -> bool:
+        return self._idle_actions_enabled
+
+    def _save_preferences(self) -> None:
+        try:
+            self._preference_store.save(
+                PetPreferences(
+                    self.active_outfit_id, self._idle_variant, self._idle_actions_enabled
+                )
+            )
+        except PreferenceSaveError as exc:
+            logger.warning("Pet preferences could not be saved: %s", exc)
+            self._show_outfit_error("偏好未保存；本次会话有效，重启后可能不保留")
+
+    def select_idle_variant(self, index: int) -> bool:
+        if (
+            self._closed
+            or self._switching_outfit
+            or self._catalog is None
+            or type(index) is not int
+            or not 0 <= index <= len(self._catalog.variants.get("idle", ()))
+        ):
+            return False
+        if index == self._idle_variant:
+            return True
+        self._idle_variant = index
+        if self._visual_state in {"idle", "idle_action"} and self._task_is_idle():
+            self._play_state("idle")
+        self._save_preferences()
+        return True
+
+    def set_idle_actions_enabled(self, enabled: bool) -> bool:
+        if self._closed or self._switching_outfit or type(enabled) is not bool:
+            return False
+        if enabled == self._idle_actions_enabled:
+            return True
+        self._idle_actions_enabled = enabled
+        if not enabled:
+            self._idle_action_timer.stop()
+            if self._visual_state == "idle_action" and self._task_is_idle():
+                self._play_state("idle")
+        elif self._catalog is not None and self._visual_state == "idle" and self._task_is_idle():
+            if self._catalog.idle_actions:
+                self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
+        self._save_preferences()
+        return True
+
     def switch_outfit(self, outfit_id: str) -> bool:
         """Validate before replacing the active catalog, then replay the task state."""
         if self._closed or self._switching_outfit:
@@ -596,8 +690,11 @@ class PetWindow(QWidget):
         old_state = self._visual_state
         old_variants = self._variant_indices.copy()
         old_idle_index = self._idle_action_index
+        old_idle_variant = self._idle_variant
         self._switching_outfit = True
         try:
+            if self._idle_picker is not None:
+                self._idle_picker.close()
             self._idle_action_timer.stop()
             self._placeholder_timer.stop()
             self._clear_press()
@@ -605,12 +702,14 @@ class PetWindow(QWidget):
             self._catalog = candidate
             self._variant_indices.clear()
             self._idle_action_index = 0
+            self._idle_variant = 0
             self._restore_task_animation()
             if self._player.active_movie is None:
                 self._player.clear()
                 self._catalog = old_catalog
                 self._variant_indices = old_variants
                 self._idle_action_index = old_idle_index
+                self._idle_variant = old_idle_variant
                 if old_catalog is not None:
                     self._play_state(old_state if old_state in old_catalog.animations else "idle")
                 else:
@@ -619,6 +718,7 @@ class PetWindow(QWidget):
                     self.update()
                 self._show_outfit_error("装扮切换失败：动画无法播放")
                 return False
+            self._save_preferences()
             return True
         finally:
             self._switching_outfit = False
@@ -654,6 +754,8 @@ class PetWindow(QWidget):
             self._history_window.close()
         if self._outfit_picker is not None:
             self._outfit_picker.close()
+        if self._idle_picker is not None:
+            self._idle_picker.close()
         self._bubble.close()
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
@@ -672,6 +774,8 @@ class PetWindow(QWidget):
             self._open_current_answer()
         elif action == "桌宠装扮":
             QTimer.singleShot(0, self._open_outfit_picker)
+        elif action == "待机设置":
+            QTimer.singleShot(0, self._open_idle_picker)
         elif action == "\u622a\u56fe\u5386\u53f2" and self._app_controller is not None:
             history = getattr(self._app_controller, "history_controller", None)
             if history is not None:
@@ -697,6 +801,29 @@ class PetWindow(QWidget):
             position.setY(min(position.y(), area.bottom() - self._outfit_picker.height()))
         self._outfit_picker.move(position)
         self._outfit_picker.show()
+
+    def _open_idle_picker(self) -> None:
+        if self._closed:
+            return
+        if self._idle_picker is None:
+            self._idle_picker = IdlePreferencePicker(self)
+            self._idle_picker.idle_variant_selected.connect(self.select_idle_variant)
+            self._idle_picker.idle_actions_toggled.connect(self.set_idle_actions_enabled)
+        count = len(self._catalog.variants.get("idle", ())) if self._catalog else 0
+        self._idle_picker.set_options(
+            count,
+            self._idle_variant,
+            self._idle_actions_enabled,
+            has_idle_actions=bool(self._catalog and self._catalog.idle_actions),
+        )
+        position = self.mapToGlobal(self.rect().topRight())
+        screen = QGuiApplication.screenAt(position) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            position.setX(min(position.x(), area.right() - self._idle_picker.width()))
+            position.setY(min(position.y(), area.bottom() - self._idle_picker.height()))
+        self._idle_picker.move(position)
+        self._idle_picker.show()
 
     def _show_history_error(self, operation: str, message: str) -> None:
         if not self._closed:

@@ -212,8 +212,14 @@ sequenceDiagram
 ### 7.2 装扮切换（Phase 04.2，已获用户人工验收）
 
 - `PetWindow` 持有当前 `CharacterCatalog`；通过 `resolve_animation(catalog, state)` 只在当前装扮内解析，缺可选状态用当前装扮 `idle`。
-- 切换时序：完整加载/校验 → 失败保留当前 → 停止播放器、清理缓存、重置索引/计时器 → 换 catalog → 按当前基础状态重播 → 保持窗口位置/尺寸/命中区域。活动装扮会话内有效；持久化偏好与重启恢复按已批准的 04.2 规格留到 04.3。
+- 切换时序：完整加载/校验 → 失败保留当前 → 停止播放器、清理缓存、重置索引/计时器 → 换 catalog → 按当前基础状态重播 → 保持窗口位置/尺寸/命中区域。04.3 在成功切换后保存活动装扮并将待机序号重置为基础项；失败保留原偏好。
 - 切换不取消当前截图/问答任务；旧任务 ID/取消/超时机制不变。
+
+### 7.3 待机与本地偏好（Phase 04.3，用户已确认人工验收通过）
+
+- `PreferenceStore` 在 Qt `AppLocalDataLocation/preferences.json` 读写版本化 JSON：`schema_version=1`、`active_outfit`、`idle_variant`、`idle_actions_enabled`。写入使用同目录唯一临时文件和 `os.replace`；损坏文件在用户主动保存前备份，不可读或较新版本拒绝覆盖。无密钥、截图或识别文本。
+- `PetWindow` 启动时加载偏好，活动装扮由 `OutfitCatalogLoader` 校验；不存在或失效时回退 `classic`，基础包也失效时沿现有占位角色路径。`idle_variant` 是当前包基础待机加 `variants["idle"]` 的零基序号；超范围回退 0。启动回退不改写原偏好。
+- 固定序号只用于待机，其他动作变体保持轮换。`idle_actions_enabled` 只控制当前包的自动小动作计时，任务与点击/拖拽仍优先；退出停止计时并清理播放器。菜单中的最小 `IdlePreferencePicker` 负责发出选择信号，`PetWindow` 应用并保存；完整 `PetSettingsDialog` 与菜单分组仍属于 04.4 提案。
 
 ## 8. 并发、取消、异常与资源生命周期
 

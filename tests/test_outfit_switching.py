@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from kanshan_pet.domain.task import TaskState
+from kanshan_pet.infrastructure.preferences import PreferenceStore
 from kanshan_pet.ui.animation_catalog import load_catalog
 from kanshan_pet.ui.pet_window import PetWindow
 from PySide6.QtCore import QPoint
@@ -19,7 +20,7 @@ def make_pet(qt_app, tmp_path, monkeypatch, app=None):
     add_outfit(root, "winter")
     monkeypatch.setattr(module, "load_catalog", lambda: load_catalog(root / "manifest.json"))
     monkeypatch.setattr(module, "OutfitCatalogLoader", lambda _root: OutfitCatalogLoader(root))
-    pet = PetWindow(app)
+    pet = PetWindow(app, preference_store=PreferenceStore(tmp_path / "preferences.json"))
     pet.show()
     qt_app.processEvents()
     return pet, root

@@ -59,7 +59,7 @@ uv run --locked --all-packages pytest -q tests/server/test_prompt.py tests/serve
 - **历史缩略图**：以已保存的完整 PNG 原图为数据源，增加可重建的派生缩略图/缓存；不重复保存第二份“原图”，并与原图删除、90 天清理保持一致。
 - **问答历史**：待知乎问答接入和历史字段/保留策略获批后，通过截图历史 ID 关联已确认的问题与回答；复用原图，按单独设计增加数据库字段或关联结构与迁移。
 - **应用设置**：需另行确定设置项、默认值、持久化格式和校验策略，再把菜单占位项连接到设置界面。
-- **桌宠设置与装扮偏好**：跨重启记住装扮、待机变体与小动作开关留在 04.3；完整菜单与设置界面留在 04.4，不把素材管理混入截图历史模块。
+- **桌宠设置与装扮偏好**：04.3 已实现装扮、待机变体与小动作开关的本地保存和重启恢复；完整菜单与设置界面留在 04.4，不把素材管理混入截图历史模块。
 
 上述未完成项的任务与依赖见 [ROADMAP.md](ROADMAP.md)。
 
@@ -90,10 +90,35 @@ OCR 质量反馈的 Windows 人工验收已通过：空结果重拍提示、低�
 当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。04.1 定义的 v2 独立装扮包放在 `outfits/<outfit_id>/`，每包有自己的 `manifest.json` 和 `animations/`；用户已确认 04.1 人工验收通过，逐项实机记录未提供。04.2 应用内发现和会话内切换已获用户人工验收通过。v2 可选 `feeding_wait` 与 `chewing` 目前只是素材状态，不会触发投喂。格式、字段和同包回退见 [装扮包格式](docs/design/OUTFIT-PACK.md) 与 [动画状态](docs/design/ANIMATION-STATES.md)，验收证据边界见 [04.1 交付报告](docs/reports/outfit-pack-format.md) 和 [04.2 交付报告](docs/reports/outfit-switching.md)。
 
 - **替换现有动画**：用新的透明 GIF 替换同名文件，或修改对应 `file` 文件名。按 GIF 原画布像素更新 `source_box: [x, y, width, height]`，确保覆盖所有帧；`clicked`、`answering`、`error` 等一次性动作还要设置足够播放完整动作的 `max_duration_ms`。重启桌宠查看效果。
-- **增加同一动作的动画**：把新 GIF 放进 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下，进入该状态时会轮换播放；变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数 `idle_action_interval_ms`。
+- **增加同一动作的动画**：把新 GIF 放进当前装扮的 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下；待机变体通过“待机设置”固定选择，其他动作变体在进入该状态时轮换播放。变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数 `idle_action_interval_ms`。
 - **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。状态名契约在 `kanshan_pet/domain/outfit.py`；任务动作映射在 `kanshan_pet/domain/animation_state.py`，点击、拖拽由 `kanshan_pet/ui/pet_window.py` 的事件方法触发，并须补测试。新增业务阶段先按架构流程审查。
 
-**切换装扮（04.2，已通过人工验收）：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 `animations/*.gif`，重启客户端后右键看山，选择“桌宠装扮”，再选择新装扮；`classic` 可切回。列表会标出当前项和无效包，无效原因可悬停查看。切换只在本次运行中生效；不会保存偏好或触发投喂。仓库目前只附带 `classic` 正式素材；新增素材须先核查授权。自动化、验收确认与证据边界见 [04.2 交付报告](docs/reports/outfit-switching.md)。
+**切换装扮（04.2，已通过人工验收）：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 `animations/*.gif`，重启客户端后右键看山，选择“桌宠装扮”，再选择新装扮；`classic` 可切回。列表会标出当前项和无效包，无效原因可悬停查看。04.3 起，成功切换会立即保存活动装扮，并将其待机选择重置为基础待机；不会触发投喂。仓库目前只附带 `classic` 正式素材；新增素材须先核查授权。04.2 的验收与证据边界见 [装扮切换报告](docs/reports/outfit-switching.md)。
+
+**新增装扮简明步骤（以 `winter` 为例）：**
+
+1. 新建 `kanshan_pet/assets/characters/kanshan/outfits/winter/`，放入 `manifest.json` 和 `animations/` 文件夹。可复制一套有效的 v2 装扮；若从根目录经典包复制，需将清单的 `schema_version` 改为 `2`，并增加 `display_name`（例如“冬日看山”）。`display_size` 保持与经典包一致。
+2. 将这套装扮的 GIF 放进自己的 `animations/`。至少提供 `idle`（待机）、`clicked`（点击）、`dragging`（拖拽）三种动画，并在清单的 `animations` 中登记；复制清单后，保留的每条素材引用都必须有对应文件。
+3. 修改各动画的 `file` 和 `source_box: [x, y, width, height]`，后者按 GIF 实际画布像素填写。额外待机动画登记到 `variants.idle`，自动播放的一次性小动作登记到 `idle_actions`；完整字段示例见 [装扮包格式](docs/design/OUTFIT-PACK.md)。
+4. 重启应用，右键看山 →“桌宠装扮”→“冬日看山”；再进入“待机设置”选择该包的待机变体。若装扮不可选，悬停查看无效原因。
+
+目录示例：
+
+```text
+kanshan_pet/assets/characters/kanshan/outfits/winter/
+├── manifest.json
+└── animations/
+    ├── idle.gif
+    ├── clicked.gif
+    ├── dragging.gif
+    └── idle-reading.gif
+```
+
+**请保留根目录 `kanshan/animations/` 及同级 `manifest.json`。**它们仍用于“经典看山”、默认启动和新增装扮失效时的回退；新增装扮的素材放到各自的 `outfits/<outfit_id>/animations/`。
+
+**待机与偏好（04.3，已通过人工验收）：**右键看山选择“待机设置”，可选择当前装扮的基础待机及清单中登记的待机变体，并开关自动待机小动作；当前选项会标明。正式 `classic` 装扮目前只有基础待机且没有小动作素材。偏好写在 Qt `AppLocalDataLocation/preferences.json`（Windows 为当前用户的本地应用数据目录），包含格式版本、活动装扮、待机序号和小动作开关。配置损坏或引用失效时启动回退并提示；损坏文件只在用户主动修改后备份为同目录的 `.corrupt-*` 文件，才尝试保存新配置。保存失败时本次会话仍生效，但重启可能不保留。验证记录见 [04.3 交付报告](docs/reports/pet-preferences.md)。
+
+点击“待机小动作”后，弹窗会保留并立即显示“已开启”或“已关闭”。如果显示“当前装扮没有待机小动作”，仍可保存开关偏好。要观察自动播放，请切换到配置了 `idle_actions` 的装扮，开启后等待清单设置的间隔。
 
 改动后运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py tests/test_task_feedback.py`，再在 Windows 桌面检查动作、透明区域、点击拖拽和退出。更多实现与验收边界见 [03.5 交付记录](docs/reports/task-feedback.md)。
 
