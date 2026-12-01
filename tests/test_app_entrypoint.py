@@ -66,9 +66,14 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
             created.append(self)
             self.controller = controller
             self.shown = False
+            self.guide_store = None
 
         def show(self):
             self.shown = True
+
+        def offer_first_time_guide(self, store):
+            assert self.shown
+            self.guide_store = store
 
     class FakeApplication:
         def __init__(self, argv):
@@ -96,11 +101,53 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
         assert len(created) == 1
         assert created[0].shown
         assert created[0].controller is controllers[0]
+        assert created[0].guide_store is not None
         assert controllers[0].started == 1
     finally:
         for widget in QApplication.topLevelWidgets():
             widget.close()
         qt_app.processEvents()
+
+
+def test_real_process_first_then_two_restarts(tmp_path):
+    script = """
+import sys
+from pathlib import Path
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+import kanshan_pet.app as app
+from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
+from kanshan_pet.ui.pet_window import PetWindow
+
+path = Path(sys.argv[1])
+expected = sys.argv[2] == 'show'
+app.FirstTimeStore = lambda: FirstTimeStore(path)
+
+def verify():
+    window = next(w for w in QApplication.topLevelWidgets() if isinstance(w, PetWindow))
+    guide = window._first_time_guide
+    assert (guide is not None and guide.isVisible()) == expected
+    if expected:
+        guide.dismiss_button.click()
+    window.close()
+
+QTimer.singleShot(0, verify)
+raise SystemExit(app.main(['pet-test']))
+"""
+    environment = os.environ.copy()
+    environment["QT_QPA_PLATFORM"] = "offscreen"
+    path = tmp_path / "first_time.ini"
+    for expected in ("show", "hide", "hide"):
+        completed = subprocess.run(
+            [sys.executable, "-c", script, str(path), expected],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
+    assert "completed=1" in path.read_text(encoding="utf-8")
 
 
 def test_real_qt_loop_supports_click_drag_and_exit(qt_app):

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from kanshan_pet.domain.task import TaskState
+from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 from kanshan_pet.ui.animation_catalog import load_catalog
 from kanshan_pet.ui.animation_player import AnimationPlayer
 from kanshan_pet.ui.answer_card import AnswerCard
@@ -176,6 +177,122 @@ class StatefulController(QObject):
 
     def shutdown(self):
         pass
+
+
+def test_first_time_ack_and_restart(qt_app, tmp_path):
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    pet = PetWindow()
+    pet.show()
+    pet.offer_first_time_guide(store)
+    assert pet._first_time_guide.isVisible()
+    pet._first_time_guide.dismiss_button.click()
+    assert store.is_completed()
+    assert not pet._first_time_guide.isVisible()
+    pet.close()
+    for _ in range(2):
+        restarted = PetWindow()
+        restarted.show()
+        restarted.offer_first_time_guide(FirstTimeStore(store.path))
+        assert restarted._first_time_guide is None
+        restarted.close()
+
+
+def test_first_time_menu_and_guide_capture_once(qt_app, tmp_path):
+    for entry in ("menu", "guide"):
+        controller = StatefulController()
+        store = FirstTimeStore(tmp_path / f"{entry}.ini")
+        pet = PetWindow(controller)
+        pet.show()
+        pet.offer_first_time_guide(store)
+        assert pet._first_time_guide.isVisible()
+        if entry == "menu":
+            pet._menu._buttons_by_label["截图识别"].click()
+        else:
+            pet._first_time_guide.capture_button.click()
+        assert controller.state == TaskState.CAPTURING
+        assert store.is_completed()
+        assert not pet._first_time_guide.isVisible()
+        pet.close()
+
+
+def test_first_time_unfinished_reappears_and_task_hides(qt_app, tmp_path):
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    controller = StatefulController()
+    pet = PetWindow(controller)
+    pet.show()
+    pet.offer_first_time_guide(store)
+    assert pet._first_time_guide.isVisible()
+    controller.change(TaskState.OCR_PENDING, uuid4())
+    assert not pet._first_time_guide.isVisible()
+    assert not store.is_completed()
+    pet.close()
+    restarted = PetWindow()
+    restarted.show()
+    restarted.offer_first_time_guide(store)
+    assert restarted._first_time_guide.isVisible()
+    restarted.close()
+
+
+def test_first_time_failed_write_only_hides_for_session(qt_app, tmp_path):
+    path = tmp_path / "parent_file"
+    path.write_text("x", encoding="utf-8")
+    store = FirstTimeStore(path / "first_time.ini")
+    pet = PetWindow()
+    pet.show()
+    pet.offer_first_time_guide(store)
+    pet._first_time_guide.dismiss_button.click()
+    pet.offer_first_time_guide(store)
+    assert not pet._first_time_guide.isVisible()
+    assert not store.is_completed()
+    pet.close()
+
+
+def test_first_time_hidden_guide_menu_capture_still_completes(qt_app, tmp_path):
+    controller = StatefulController()
+    calls = []
+    original = controller.begin_capture
+
+    def capture():
+        calls.append(True)
+        original()
+
+    controller.begin_capture = capture
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    pet = PetWindow(controller)
+    pet.show()
+    pet.offer_first_time_guide(store)
+    controller.change(TaskState.OCR_PENDING, uuid4())
+    assert not pet._first_time_guide.isVisible()
+    pet._menu._buttons_by_label["截图识别"].click()
+    assert calls == [True]
+    assert store.is_completed()
+    pet.close()
+
+
+def test_first_time_guide_follows_pet_and_closes(qt_app, tmp_path):
+    pet = PetWindow()
+    pet.show()
+    pet.offer_first_time_guide(FirstTimeStore(tmp_path / "first_time.ini"))
+    original = pet._first_time_guide.pos()
+    pet.move(pet.x() - 30, pet.y() - 30)
+    qt_app.processEvents()
+    assert pet._first_time_guide.pos() != original
+    guide = pet._first_time_guide
+    pet.close()
+    assert not guide.isVisible()
+
+
+def test_completed_first_time_does_not_rewrite_on_later_capture(qt_app, tmp_path, monkeypatch):
+    controller = StatefulController()
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    assert store.mark_completed()
+    pet = PetWindow(controller)
+    pet.show()
+    pet.offer_first_time_guide(store)
+    monkeypatch.setattr(store, "mark_completed", lambda: pytest.fail("unnecessary marker write"))
+    pet._menu._buttons_by_label["截图识别"].click()
+    assert controller.state == TaskState.CAPTURING
+    pet.close()
 
 
 def test_task_action_uses_current_controller_even_before_review_panel(qt_app, monkeypatch):

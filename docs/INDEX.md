@@ -9,6 +9,11 @@
 | [../server/README.md](../server/README.md) | 服务端启动、Secret 配置与问答失败诊断代码的排查步骤 | 运行知识服务或处理 502/504 时 |
 | [../CONTEXT.md](../CONTEXT.md) | 产品背景、流程术语和当前状态 | 需要理解领域语义时 |
 | [../ROADMAP.md](../ROADMAP.md) | 当前功能开发路线与阶段进度：问答体验、装扮与菜单、连续问答和交付 | 规划后续实现或检查进度时 |
+| [../.scratch/first_time/SPEC.md](../.scratch/first_time/SPEC.md) | 已批准且实现通过人工验收的 03.7 首次使用引导目标、范围与验收标准 | 审查首次使用引导时 |
+| [../.scratch/first_time/REUSE.md](../.scratch/first_time/REUSE.md) | 已批准的 03.7 开源复用评估：首启状态、桌宠引导、人格/任务问答边界和进程生命周期 | 审查复用方案或制定实施计划时 |
+| [../.scratch/first_time/PLAN.md](../.scratch/first_time/PLAN.md) | 已批准的 03.7 实施计划：本地状态、可操作引导、应用接线和逐步验收 | 审查实施方案与测试顺序时 |
+| [../.scratch/first_time/HANDOFF.md](../.scratch/first_time/HANDOFF.md) | 03.7 实际改动、测试、用户验收结论与未提交状态 | 核对或恢复 03.7 时 |
+| [reports/first-time-guide.md](reports/first-time-guide.md) | 03.7 首启引导的交付证据、自动化结果、用户验收结论及实机验证边界 | 审查首次使用引导实现时 |
 | [reports/pet-v0.md](reports/pet-v0.md) | Pet V0 的代码、测试、Windows 实机与性能验收证据 | 审查桌宠基础互动交付时 |
 | [reports/pet-gif.md](reports/pet-gif.md) | 三张 GIF 的接入、回归和资源验收证据 | 审查动画替换与扩展时 |
 | [reports/pet-edge-dialogue.md](reports/pet-edge-dialogue.md) | 吸附与对话实现、测试及人工验收状态 | 审查本轮桌宠交付时 |

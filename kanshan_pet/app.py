@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from PySide6.QtWidgets import QApplication
 
 from kanshan_pet.application.app_controller import AppController
+from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 from kanshan_pet.ui.pet_window import PetWindow
 
 
@@ -23,4 +24,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     application.aboutToQuit.connect(controller.shutdown)
     window = PetWindow(controller)
     window.show()
+    window.offer_first_time_guide(FirstTimeStore())
     return application.exec()

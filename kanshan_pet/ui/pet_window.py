@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from kanshan_pet.domain.animation_state import animation_for_task
 from kanshan_pet.domain.question import Answer, KnowledgeError
 from kanshan_pet.domain.task import TaskState
+from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 
 from .animation_catalog import CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
@@ -22,6 +23,7 @@ from .answer_display import choose_answer_surface
 from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
+from .first_time_guide import FirstTimeGuide
 from .pet_action_menu import PetActionMenu
 from .question_panel import QuestionPanel
 from .screenshot_history_window import ScreenshotHistoryWindow
@@ -62,12 +64,16 @@ class PetWindow(QWidget):
         self._player.finished.connect(self._on_animation_finished)
         self._player.failed.connect(self._on_animation_failed)
         self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
-        self.setToolTip("右键退出")
+        self.setToolTip("右键打开菜单，选择截图识别；也可退出")
 
         self._menu = PetActionMenu(self)
         self._app_controller = app_controller
         self._question_panel = None
         self._history_window = None
+        self._first_time_store: FirstTimeStore | None = None
+        self._first_time_guide: FirstTimeGuide | None = None
+        self._first_time_offered = False
+        self._first_time_completion_attempted = False
         self._menu.action_triggered.connect(self._on_menu_action)
         self._menu.set_action_enabled("\u622a\u56fe\u8bc6\u522b", app_controller is not None)
         self._menu.set_action_enabled(
@@ -261,6 +267,8 @@ class PetWindow(QWidget):
             return
         if self._closed:
             return
+        if self._first_time_guide is not None:
+            self._first_time_guide.hide()
         if state_value in {"capturing", "cancelled", "failed"}:
             self._clear_current_answer()
         if state_value not in {"answer_ready", "failed"}:
@@ -397,6 +405,12 @@ class PetWindow(QWidget):
             self.show_message(line)
 
     def moveEvent(self, event) -> None:
+        if (
+            hasattr(self, "_first_time_guide")
+            and self._first_time_guide is not None
+            and self._first_time_guide.isVisible()
+        ):
+            self._position_first_time_guide()
         if hasattr(self, "_bubble") and self._bubble.isVisible():
             screen = (
                 QGuiApplication.screenAt(self.geometry().center())
@@ -490,6 +504,56 @@ class PetWindow(QWidget):
         controller = getattr(self._app_controller, "question_controller", None)
         return controller is None or controller.state == TaskState.IDLE
 
+    def offer_first_time_guide(self, store: FirstTimeStore) -> None:
+        """Offer the introduction once while this visible window is idle."""
+        if (
+            self._closed
+            or not self.isVisible()
+            or not self._task_is_idle()
+            or self._first_time_offered
+        ):
+            return
+        self._first_time_store = store
+        self._first_time_offered = True
+        if store.is_completed():
+            self._first_time_completion_attempted = True
+            return
+        guide = FirstTimeGuide(self)
+        guide.capture_requested.connect(self._begin_capture_from_first_time)
+        guide.dismiss_requested.connect(self._complete_first_time_guide)
+        self._first_time_guide = guide
+        self._position_first_time_guide()
+
+    def _position_first_time_guide(self) -> None:
+        guide = self._first_time_guide
+        if guide is None or self._closed:
+            return
+        screen = (
+            QGuiApplication.screenAt(self.geometry().center())
+            or self.screen()
+            or QGuiApplication.primaryScreen()
+        )
+        if screen is not None:
+            guide.show_at(self.geometry(), screen.availableGeometry())
+
+    def _complete_first_time_guide(self) -> None:
+        if self._closed:
+            return
+        if self._first_time_guide is not None:
+            self._first_time_guide.hide()
+        if self._first_time_completion_attempted:
+            return
+        self._first_time_completion_attempted = True
+        if self._first_time_store is not None and not self._first_time_store.mark_completed():
+            logger.warning("First-use guide completion was not persisted")
+
+    def _begin_capture_from_first_time(self) -> None:
+        if self._closed or self._app_controller is None:
+            return
+        if self._first_time_store is not None and not self._first_time_completion_attempted:
+            self._complete_first_time_guide()
+        self._app_controller.begin_capture()
+
     def _is_current_task(self, task_id: str) -> bool:
         controller = getattr(self._app_controller, "question_controller", None)
         return controller is None or str(controller.task_id) == task_id
@@ -520,6 +584,8 @@ class PetWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self._closed = True
+        if self._first_time_guide is not None:
+            self._first_time_guide.close()
         self._clear_current_answer()
         if self._answer_card is not None:
             self._answer_card.close()
@@ -542,7 +608,7 @@ class PetWindow(QWidget):
         if action == "\u9000\u51fa":
             self.close()
         elif action == "\u622a\u56fe\u8bc6\u522b" and self._app_controller is not None:
-            self._app_controller.begin_capture()
+            self._begin_capture_from_first_time()
         elif action == "查看当前回答":
             self._open_current_answer()
         elif action == "\u622a\u56fe\u5386\u53f2" and self._app_controller is not None:
