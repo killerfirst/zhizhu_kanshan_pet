@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .desktop_theme import BORDER, INK, PAPER, WHITE, WIDGET_STYLE
+
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 
@@ -55,7 +57,8 @@ class AnswerMarkdownView(QTextEdit):
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
         self.setStyleSheet(
-            "QTextEdit { background: #fffdf4; color: #25303b; border: 0; font-size: 15px; }"
+            f"QTextEdit {{ background: {WHITE}; color: {INK}; border: 1px solid {BORDER}; "
+            "border-radius: 8px; font-size: 15px; }"
         )
 
     def set_answer_text(self, text: str) -> None:
@@ -94,12 +97,9 @@ class AnswerCard(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setObjectName("answerCard")
-        self.setStyleSheet(
-            "QWidget#answerCard { background: #fffdf4; border: 1px solid #25303b; } "
-            "QPushButton { color: #25303b; background: #e8f4f5; padding: 6px 12px; }"
-        )
+        self.setStyleSheet(WIDGET_STYLE + f"QWidget#answerCard {{ background: {PAPER}; }}")
         title = QLabel("看山 · 回答", self)
-        title.setStyleSheet("font-size: 19px; font-weight: bold; color: #25303b;")
+        title.setProperty("role", "title")
         self.close_button = QPushButton("关闭", self)
         self.close_button.clicked.connect(self.hide_card)
         self.view = AnswerMarkdownView(self)
@@ -107,7 +107,7 @@ class AnswerCard(QWidget):
         self.copy_button = QPushButton("复制全文", self)
         self.copy_button.clicked.connect(self.copy_full_answer)
         self.copy_feedback = QLabel("", self)
-        self.copy_feedback.setStyleSheet("color: #25303b;")
+        self.copy_feedback.setProperty("role", "muted")
         header = QHBoxLayout()
         header.addWidget(title)
         header.addStretch()

@@ -1,10 +1,12 @@
-"""Extensible popup menu for pet actions and future settings entry points."""
+"""Screenshot and main-window entry points attached to the desktop pet."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
+
+from .desktop_theme import WIDGET_STYLE
 
 
 def _clamp(position: QPoint, area, size) -> QPoint:
@@ -21,48 +23,17 @@ class PetActionMenu(QWidget):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("petActionMenu")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setStyleSheet(
-            "QWidget#petActionMenu { background: #fffdf7; border: 1px solid #d7e3e5; "
-            "border-radius: 12px; } QPushButton { border: 0; border-radius: 8px; "
-            "padding: 9px 18px; text-align: left; color: #213647; } "
-            "QPushButton:hover:enabled { background: #e8f4f5; } "
-            "QPushButton:disabled { color: #9ba8ad; }"
-        )
+        self.setStyleSheet(WIDGET_STYLE + "QWidget#petActionMenu { background: #f8f7f2; }")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(3)
-        self.buttons: list[QPushButton] = []
-        self._buttons_by_label: dict[str, QPushButton] = {}
-        for heading, entries in (
-            (
-                "\u77e5\u8bc6\u8f85\u52a9",
-                (
-                    ("\u622a\u56fe\u8bc6\u522b", True),
-                    ("查看当前回答", False),
-                    ("\u622a\u56fe\u5386\u53f2", True),
-                ),
-            ),
-            (
-                "\u684c\u5ba0",
-                (
-                    ("\u8bbe\u7f6e", False),
-                    ("\u684c\u5ba0\u88c5\u626e", False),
-                    ("待机设置", True),
-                ),
-            ),
-            ("", (("\u9000\u51fa", True),)),
-        ):
-            if heading:
-                heading_label = QLabel(heading, self)
-                heading_label.setObjectName("menuSectionHeading")
-                layout.addWidget(heading_label)
-            for label, enabled in entries:
-                button = QPushButton(label, self)
-                button.setEnabled(enabled)
-                button.clicked.connect(lambda _checked=False, value=label: self._trigger(value))
-                layout.addWidget(button)
-                self.buttons.append(button)
-                self._buttons_by_label[label] = button
+        self._buttons_by_label = {}
+        for label in ("截图识别", "打开主窗口"):
+            button = QPushButton(label, self)
+            button.clicked.connect(lambda _checked=False, action=label: self._trigger(action))
+            layout.addWidget(button)
+            self._buttons_by_label[label] = button
+        self.buttons = list(self._buttons_by_label.values())
         self.adjustSize()
 
     def popup_at(self, global_position: QPoint) -> None:
@@ -104,6 +75,6 @@ class PetActionMenu(QWidget):
             application.removeEventFilter(self)
         super().hideEvent(event)
 
-    def _trigger(self, label: str) -> None:
-        self.action_triggered.emit(label)
+    def _trigger(self, action: str) -> None:
         self.close()
+        self.action_triggered.emit(action)

@@ -25,4 +25,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     window = PetWindow(controller)
     window.show()
     window.offer_first_time_guide(FirstTimeStore())
+    window.start_desktop_ui()
     return application.exec()

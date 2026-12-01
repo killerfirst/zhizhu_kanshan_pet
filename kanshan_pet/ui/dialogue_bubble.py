@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPoly
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .bubble_geometry import bubble_rect_for_anchor
+from .desktop_theme import BORDER, PINE, WHITE, WIDGET_STYLE
 from .dialogue_text import graphemes, paginate_text, typing_interval_ms, wrapped_lines
 
 
@@ -26,6 +27,7 @@ class DialogueBubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        self.setStyleSheet(WIDGET_STYLE)
         self._label = QLabel(self)
         self._label.setTextFormat(Qt.TextFormat.PlainText)
         self._label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -211,9 +213,9 @@ class DialogueBubble(QWidget):
             body.adjust(inset, 0, 0, 0)
         else:
             body.adjust(0, 0, -inset, 0)
-        painter.setPen(QColor("#25303b"))
-        painter.setBrush(QColor("#fffdf4"))
-        painter.drawRoundedRect(body, 14, 14)
+        color = PINE if self._kind in {"answer", "feedback"} else BORDER
+        painter.setPen(QColor(color))
+        painter.setBrush(QColor(WHITE))
         anchor = self._anchor.center() - self.pos()
         if self._tail_side in ("top", "bottom"):
             x = max(22, min(self.width() - 22, anchor.x()))
@@ -226,8 +228,11 @@ class DialogueBubble(QWidget):
             tip = 1 if self._tail_side == "left" else self.width() - 1
             points = [QPoint(int(x), y - 9), QPoint(int(x), y + 9), QPoint(tip, y)]
         path = QPainterPath()
-        path.addPolygon(QPolygonF(points))
-        painter.drawPath(path)
+        path.addRoundedRect(body, 14, 14)
+        tail = QPainterPath()
+        tail.addPolygon(QPolygonF(points))
+        tail.closeSubpath()
+        painter.drawPath(path.united(tail))
 
     def closeEvent(self, event) -> None:
         self.dismiss()

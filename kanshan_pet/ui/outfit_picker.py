@@ -11,38 +11,49 @@ from .outfit_catalog_loader import OutfitChoice
 class OutfitPicker(QWidget):
     outfit_selected = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        self.setObjectName("outfitPicker")
-        self.setFixedWidth(320)
-        self.setStyleSheet(
-            "QWidget#outfitPicker { background: #fffdf7; border: 1px solid #d7e3e5; "
-            "border-radius: 12px; } QPushButton { border: 0; padding: 9px 18px; "
-            "text-align: left; color: #213647; }"
+    def __init__(self, parent: QWidget | None = None, *, embedded: bool = False) -> None:
+        super().__init__(
+            parent,
+            Qt.WindowType.Widget
+            if embedded
+            else Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint,
         )
+        self._embedded = embedded
+        self.setObjectName("outfitPicker")
+        if not embedded:
+            self.setFixedWidth(320)
         self._layout = QVBoxLayout(self)
+        self._layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.buttons: dict[str, QPushButton] = {}
+        self._choices: tuple[OutfitChoice, ...] = ()
 
     def set_outfits(self, choices: tuple[OutfitChoice, ...], active_id: str) -> None:
-        while item := self._layout.takeAt(0):
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self.buttons.clear()
+        if choices != self._choices:
+            while item := self._layout.takeAt(0):
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            self.buttons.clear()
+            self._choices = choices
+            for choice in choices:
+                button = QPushButton(self)
+                button.setProperty("role", "option")
+                button.setToolTip(choice.reason)
+                button.clicked.connect(
+                    lambda _checked=False, outfit_id=choice.outfit_id: self._choose(outfit_id)
+                )
+                self._layout.addWidget(button)
+                self.buttons[choice.outfit_id] = button
         for choice in choices:
             is_current = choice.outfit_id == active_id
             suffix = "（当前）" if is_current else "（不可用）" if not choice.available else ""
-            button = QPushButton(choice.display_name + suffix, self)
-            if choice.reason:
-                button.setToolTip(choice.reason)
+            button = self.buttons[choice.outfit_id]
+            button.setText(choice.display_name + suffix)
             button.setEnabled(choice.available and not is_current)
-            button.clicked.connect(
-                lambda _checked=False, outfit_id=choice.outfit_id: self._choose(outfit_id)
-            )
-            self._layout.addWidget(button)
-            self.buttons[choice.outfit_id] = button
-        self.adjustSize()
+        if not self._embedded:
+            self.adjustSize()
 
     def _choose(self, outfit_id: str) -> None:
-        self.close()
+        if not self._embedded:
+            self.close()
         self.outfit_selected.emit(outfit_id)

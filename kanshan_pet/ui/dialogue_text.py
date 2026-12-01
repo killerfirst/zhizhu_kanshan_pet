@@ -3,6 +3,8 @@
 from PySide6.QtCore import QTextBoundaryFinder
 from PySide6.QtGui import QFontMetrics
 
+_CJK_CLOSING = "、。，．！？：；％）》」』】〕〉］｝…"
+
 
 def graphemes(text: str) -> tuple[str, ...]:
     """Split on Qt grapheme boundaries, converting UTF-16 offsets to Python indexes."""
@@ -27,6 +29,21 @@ def typing_interval_ms(count: int) -> int:
     return max(25, 80 - min(55, (max(1, count) - 1) // 4))
 
 
+def _line_break_units(text: str, metrics: QFontMetrics, width: int) -> list[str]:
+    units: list[str] = []
+    for unit in graphemes(text):
+        if (
+            unit in _CJK_CLOSING
+            and units
+            and units[-1] not in ("\n", "\r\n")
+            and metrics.horizontalAdvance(units[-1] + unit) <= width
+        ):
+            units[-1] += unit
+        else:
+            units.append(unit)
+    return units
+
+
 def paginate_text(
     text: str, metrics: QFontMetrics, max_width: int, max_lines: int = 4
 ) -> tuple[str, ...]:
@@ -39,7 +56,7 @@ def paginate_text(
     page = ""
     line = ""
     lines = 1
-    for unit in graphemes(text):
+    for unit in _line_break_units(text, metrics, width):
         if unit in ("\n", "\r\n"):
             if lines == line_limit:
                 page += unit
@@ -67,10 +84,11 @@ def paginate_text(
 def wrapped_lines(text: str, metrics: QFontMetrics, max_width: int) -> tuple[str, ...]:
     """Render pages with the same grapheme wrapping used for pagination."""
     lines = [""]
-    for unit in graphemes(text):
+    width = max(1, max_width)
+    for unit in _line_break_units(text, metrics, width):
         if unit in ("\n", "\r\n"):
             lines.append("")
-        elif lines[-1] and metrics.horizontalAdvance(lines[-1] + unit) > max(1, max_width):
+        elif lines[-1] and metrics.horizontalAdvance(lines[-1] + unit) > width:
             lines.append(unit)
         else:
             lines[-1] += unit

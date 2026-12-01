@@ -47,14 +47,14 @@ def test_window_shows_idle_gif_with_transparent_hit_region(window):
     assert image.pixelColor(0, 0).alpha() == 0
 
 
-def test_context_menu_exposes_exit(window, qt_app):
+def test_context_menu_is_discoverable_from_the_pet(window, qt_app):
     assert "右键" in window.toolTip()
     QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
     qt_app.processEvents()
     assert window._menu.isVisible()
-    window._menu.buttons[-1].click()
-    qt_app.processEvents()
-    assert not window.isVisible()
+    assert [button.text() for button in window._menu.buttons] == ["截图识别", "打开主窗口"]
+    QTest.keyClick(window._menu, Qt.Key.Key_Escape)
+    assert window.isVisible() and not window._menu.isVisible()
 
 
 def test_context_menu_starts_user_requested_screenshot_and_closes_controller(qt_app):
@@ -85,9 +85,11 @@ def test_context_menu_starts_user_requested_screenshot_and_closes_controller(qt_
     assert controller.closed == 1
 
 
-def test_context_menu_opens_history_window(qt_app, tmp_path):
+def test_main_window_opens_embedded_history(qt_app):
     class FakeHistory(QObject):
         screenshots_listed = Signal(object)
+        thumbnail_ready = Signal(object, object)
+        screenshot_saved = Signal(object)
         original_loaded = Signal(object, object)
         screenshot_deleted = Signal(object, bool)
         failed = Signal(str, str)
@@ -111,10 +113,11 @@ def test_context_menu_opens_history_window(qt_app, tmp_path):
             pass
 
     pet = PetWindow(app_controller=FakeController())
-    pet._menu._buttons_by_label["截图历史"].click()
+    pet.open_main_window()
+    pet._main_window._nav.button(1).click()
     qt_app.processEvents()
-    assert pet._history_window is not None
-    assert pet._history_window.isVisible()
+    assert pet._main_window.history.isVisible()
+    assert not pet._main_window.history.isWindow()
     pet.close()
 
 
@@ -414,10 +417,9 @@ def test_task_status_copy_and_new_task_cleanup(qt_app):
         assert bubble._pages == ("正在寻找答案…",)
         bubble.show_message("等待选择", kind="feedback", task_id=old_id)
         controller.begin_capture()
-        assert bubble.message_task_id == str(controller.task_id)
-        assert bubble.message_kind == "status"
+        assert bubble.message_kind is None
         controller.state_changed.emit(old_id, TaskState.FAILED)
-        assert bubble.message_task_id == str(controller.task_id)
+        assert bubble.message_task_id is None
         controller.change(TaskState.CANCELLED)
         assert bubble.message_kind is None
     finally:
@@ -1154,7 +1156,7 @@ class AnswerStateController(StatefulController):
     answer_ready = Signal(str, object)
 
 
-def test_short_answer_stays_in_single_bubble_and_has_no_reopen_entry(qt_app):
+def test_short_answer_reopens_as_single_bubble_from_main_window(qt_app):
     from kanshan_pet.domain.question import Answer, QuestionContextDraft
 
     controller = AnswerStateController()
@@ -1170,7 +1172,11 @@ def test_short_answer_stays_in_single_bubble_and_has_no_reopen_entry(qt_app):
         assert pet._bubble.message_kind == "answer"
         assert pet._bubble._pages == ("简短结论。",)
         assert pet.findChild(AnswerCard) is None
-        assert not pet._menu._buttons_by_label["查看当前回答"].isEnabled()
+        pet._bubble.dismiss()
+        pet.open_main_window()
+        assert pet._main_window.answer_button.isEnabled()
+        pet._main_window.answer_button.click()
+        assert pet._bubble.message_kind == "answer"
     finally:
         pet.close()
 
@@ -1194,15 +1200,16 @@ def test_current_card_reopens_and_new_task_invalidates_old_answer(qt_app):
         card = pet.findChild(AnswerCard)
         assert card is not None and card.isVisible()
         card.hide_card()
-        assert pet._menu._buttons_by_label["查看当前回答"].isEnabled()
-        pet._menu._buttons_by_label["查看当前回答"].click()
+        pet.open_main_window()
+        assert pet._main_window.answer_button.isEnabled()
+        pet._main_window.answer_button.click()
         assert card.isVisible()
         controller.change(TaskState.CAPTURING, second)
         assert not card.isVisible()
-        assert not pet._menu._buttons_by_label["查看当前回答"].isEnabled()
+        assert not pet._main_window.answer_button.isEnabled()
         controller.answer_ready.emit(str(first), Answer(task_id=first, text="旧回答"))
         assert not card.isVisible()
-        assert pet._bubble.message_kind == "status"
+        assert pet._bubble.message_kind is None
     finally:
         pet.close()
 
@@ -1234,8 +1241,9 @@ def test_duplicate_answer_preserves_selection_and_terminal_state_clears_card(
         assert card.view.textCursor().selectedText() == selected
         controller.change(terminal_state)
         assert not card.isVisible()
-        assert not pet._menu._buttons_by_label["查看当前回答"].isEnabled()
-        pet._menu.action_triggered.emit("查看当前回答")
+        pet.open_main_window()
+        assert not pet._main_window.answer_button.isEnabled()
+        pet._main_window.answer_button.click()
         assert not card.isVisible()
         pet.close()
         controller.answer_ready.emit(str(task_id), answer)

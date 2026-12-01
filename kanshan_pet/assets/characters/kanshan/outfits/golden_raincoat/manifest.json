@@ -1,0 +1,83 @@
+{
+  "schema_version": 2,
+  "display_size": 128,
+  "animations": {
+    "idle": {
+      "file": "idle.gif",
+      "repeat": true,
+      "source_box": [
+        41,
+        43,
+        233,
+        351
+      ]
+    },
+    "clicked": {
+      "file": "clicked.gif",
+      "repeat": false,
+      "source_box": [
+        15,
+        103,
+        274,
+        414
+      ],
+      "max_duration_ms": 1600
+    },
+    "dragging": {
+      "file": "dragging.gif",
+      "repeat": true,
+      "source_box": [
+        9,
+        92,
+        290,
+        454
+      ]
+    },
+    "reading": {
+      "file": "reading.gif",
+      "repeat": true,
+      "source_box": [
+        54,
+        29,
+        214,
+        365
+      ]
+    },
+    "thinking": {
+      "file": "thinking.gif",
+      "repeat": true,
+      "source_box": [
+        80,
+        25,
+        271,
+        389
+      ]
+    },
+    "answering": {
+      "file": "answering.gif",
+      "repeat": false,
+      "source_box": [
+        37,
+        16,
+        270,
+        386
+      ],
+      "max_duration_ms": 2600
+    },
+    "error": {
+      "file": "error.gif",
+      "repeat": false,
+      "source_box": [
+        14,
+        53,
+        272,
+        343
+      ],
+      "max_duration_ms": 2600
+    }
+  },
+  "variants": {},
+  "idle_action_interval_ms": 0,
+  "idle_actions": [],
+  "display_name": "金色雨衣"
+}

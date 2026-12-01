@@ -26,7 +26,7 @@
 
 ### 未确认/不得当作既定事实
 
-- `docs/TECH-STACK.md` 所列快捷键、系统托盘、JSON 设置、自动或可选历史保存、个人知识库、一键收藏、Nuitka/Inno Setup 均未在项目指南中批准为 V0 必需行为。
+- 04.4 授权 Windows 全局截图快捷键及可发现的主窗口入口。独立主窗口和托盘属于客户端界面；其余功能按 Roadmap 的各项范围交付。
 - 知乎直答 Agent 的正式 API、认证、授权、请求/响应格式、限额和可商用条件均未核实。当前 C1 状态为“证据不足、尚未验证通过”，并非判定不可接入；不得据模块表推断本项目账号已具备可用 API 权限。
 - Python 3.12 是暂定版本；依赖版本、RapidOCR 调用签名、Qt 对话框在目标单屏缩放下的行为、具体打包方式均待 PoC。
 
@@ -36,7 +36,7 @@
 |---|---|---|
 | TECH-STACK 描述桌面端接入知乎 Agent；项目指南定义 FastAPI + httpx 后端代理 | 两处部署边界和密钥责任不一致 | 采纳指南的 FastAPI 服务端代理方向作为提案；桌面端只调用自有 API。第三方能力核实前不定义供应商专属字段 |
 | TECH-STACK 含“个人知识库、收藏、全文检索”，指南只确认识别历史方向且保存范围待定 | 扩大需求并预设保存/删除策略 | 本阶段只设计历史最小边界；知识库、收藏、自动保存均列为非目标/待产品决定 |
-| TECH-STACK 说系统托盘、快捷键、JSON 配置及安装包 | 项目指南未确认这些交互或交付选择 | 不纳入关键路径；快捷键、托盘和打包作为实现前的产品/技术选择 |
+| TECH-STACK 说系统托盘、快捷键、JSON 配置及安装包 | 04.4 已授权全局截图快捷键和可发现的主窗口入口 | 客户端注册 Windows 快捷键；托盘可重开主窗口；安装包另行实施 |
 | OCR 初始 UML 只有 AppController、QuestionController、OCRService、OCRWorker | 缺少截图、问题确认、网络服务、历史边界及错误契约 | 保留既有 OCR 所有权；补充最少的场景编排和端口，不增加通用事件总线/插件层 |
 | `TECH-STACK.md` “Agent API/知乎官方 API”没有来源或协议证据 | 可能是未经验证的能力假设 | 先核对官方渠道及竞赛授权；如果不存在适用接口，提交替代方案供批准，不在客户端逆向或抓取 |
 
@@ -115,9 +115,10 @@ flowchart LR
 | 活动装扮解析（04.2 已验收） | `PetWindow` 唯一持有活动 `CharacterCatalog`；`domain/outfit.py` 的 `resolve_animation(catalog, state)` 只解析传入的包 | 缺可选状态返回活动包 `idle`，禁止跨装扮；未另建第二份可变 `ActiveOutfitResolver` |
 | `AnimationPlayer`（04.2 已验收） | 播放当前装扮动画；切换时清理缓存 | 保留 `play/stop`；`clear()` 停止并释放 `QMovie`/帧缓存；切换/退出调用 |
 | `PetWindow`（04.2 已验收） | 活动装扮、基础/临时状态、菜单入口 | `switch_outfit(outfit_id: str) -> bool`、`active_outfit_id: str`；切换不取消任务、不改变几何；点击/拖拽为临时动作 |
-| `PetActionMenu`（Phase 04 扩展） | 分组/子菜单：截图识别、历史、装扮、待机、设置、退出 | 保留动作标签契约；装扮/待机子菜单显示当前项；非法装扮显示原因 |
-| `PetSettingsDialog`（Phase 04，新） | 最小设置：装扮、默认待机、待机小动作 | 关闭即保存；只读写 `PetPreferences`；不做完整设置/主题编辑器 |
-| `ScreenshotHistoryWindow`（Phase 04.5 扩展） | 截图历史列表带缩略图 | 只通过 `HistoryController` 读取；缩略图缺失可重建；删除/90 天一致 |
+| `PetActionMenu`（04.4） | 桌宠右键的截图和主窗口入口 | 调用统一截图入口或打开主窗口 |
+| `MainWindow`（04.4） | 独立主窗口，内嵌历史、装扮、待机设置 | 由 `PetWindow` 统一关闭，关闭主窗口可继续使用桌宠 |
+| `WindowsCaptureHotkey`（04.4） | GUI 线程注册、过滤和释放 Win32 截图快捷键 | 与主窗口按钮和桌宠右键走同一截图入口；冲突时首页显示提示 |
+| `ScreenshotHistoryWindow`（04.5） | 内嵌截图列表、缩略图、原图预览 | 历史线程逐张派生内存缩略图；删除和 90 天过期沿用原图规则 |
 | `AnswerCard`（Phase 03.6，已实现且获用户人工验收确认） | 长回答阅读面 | `show_answer` / `reposition` / `copy_full_answer` / `hide_card`；Qt 只读 Markdown、滚动、选中/复制、关闭/重开；`PetWindow` 持有；显示不主动激活，点击正文后可聚焦。分流与视觉依据见 `docs/design/ANSWER-DISPLAY.md`、`.scratch/answer_show/SPEC.md` |
 | `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；V1 请求/响应形状不变；服务端已将固定看山人格与五任务规则放在 system 消息，把确认文本放在 user 消息；仍只收文本；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
 | `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: UUID) -> ProviderAnswer`; 只由后端调用；最多 5 个密钥由 `server/.secrets/zhihu-agent-secrets.json` 在应用启动时加载；仅 401/403 按配置顺序尝试下一个密钥；限流、服务错误、网络错误、超时和无效响应立即失败；每次请求从首项开始；使用 `zhida-thinking-1p5` 非流式请求；messages 为 system 人格 + user 任务/材料；无图像分支；连接阶段超时 5 秒、单次 Provider 尝试绝对时限 60 秒、响应上限 1 MiB |
@@ -130,17 +131,15 @@ Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户�
 - 原图作为客户端本地 PNG 文件保存在 `QStandardPaths.AppLocalDataLocation/screenshots/`，SQLite 只保存 ID、时间、相对文件路径及必要图像元数据；90 天后自动清理图片和元数据。图片不上传网络。
 - 数据访问由应用层协调，UI 不直接读写 SQLite 或图片文件。既有唯一写入边界 `HistoryRepository` 管理截图元数据和对应原图；删除操作保持两者一致，失败明确呈现，避免静默制造孤立历史记录。
 - 图片/数据库 I/O 不阻塞 GUI。`AppController` 持有 `HistoryController`，后者管理单一历史工作线程及其 Repository；请求/结果经 Qt 信号返回 GUI 线程，并由应用退出流程有界关闭。
-- 桌宠菜单采用自定义 PySide6 弹出面板，作为可扩展、可视觉定制的功能入口。本次只接通“截图历史”；“设置”和“桌宠设置/装扮”仅以禁用项预留，不实现其业务行为。截图识别、退出等现有入口须保留。
-- 未来问答历史可以通过截图记录 ID 关联问题/回答和缩略图，避免为缩略图需求再保存一份原图；该关联不属于本提案的实现范围。
-- 当前菜单容器只承载已实现的截图历史及既有截图/退出动作；菜单视觉美化属于 UI 层扩展，可沿用现有容器和动作契约，不影响截图历史 Repository、OCR Worker 或业务状态所有权。
-- 后续缩略图应由本地完整 PNG 原图派生，并纳入同一条目的删除及 90 天清理生命周期；问答历史须等问答服务接入、持久化字段和保留策略获批后，使用截图记录 ID 建立关联并设计数据库迁移。
-- “设置”和“桌宠装扮”目前仅为禁用占位。通用设置须先定义配置项、默认值、持久化和校验；装扮须先核查素材授权并定义角色资源清单/切换规则，再接入现有动画目录与播放模块。两者都不应把设置状态写入截图历史 Repository。
+- 04.4 的统一入口接收主窗口、右键、首次引导和 Win32 快捷键的主动事件。打开选区时收起主窗口和旧任务提示，选区自身提供操作引导。工作线程、OCR IPC 和请求协议沿用既有契约。
+- 04.5 在历史线程通过现有 Repository 读取原图，逐张下采样为 `QImage`，GUI 收到信号后显示。离开历史页时释放列表中的内存缩略图，再次浏览时从有效原图生成。原图删除与 90 天过期由现有 Repository 执行。
+- 问答历史的字段、写入和保留规则见 Roadmap 05.2。
 
 ### 桌宠边缘吸附与对话展示增补（设计已批准，当前参数与验收状态见交付报告）
 
 - `PetWindow` 仍是单个角色窗口，负责鼠标输入与本地角色状态。真实拖拽释放时可调用纯位置计算，根据当前屏幕可用区域和已批准阈值决定贴边；点击、拖拽中断和程序关闭不得触发吸附。吸附仅改变 UI 位置，不改变 GIF 素材、OCR 或后端接口。
 - 由 `PetWindow` 持有并关闭一个独立 `DialogueBubble` 顶层 Qt 窗口，避免把文字塞进固定 128×128 的角色窗口。它负责漫画风格绘制、文本度量/分页、逐字显示、跟随定位、隐藏和定时器释放；所有 QWidget 操作限定 GUI 线程。用户已确认本轮 Windows 人工验收通过；本次收尾未重复执行。
-- UI 展示入口 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback", "status"] = "interaction", task_id: str | None = None) -> None` 用于本地台词、任务反馈及短纯文字回答；`QuestionController` 校验为当前任务的 `answer_ready(task_id, answer)` 经 `AppController` 到 `PetWindow._show_answer`，后者保留现有任务有效性检查，再按结构与 `DialogueBubble.fits_answer_on_one_page` 的实际分页能力分流。短答进入原气泡；长答进入唯一按需创建的 `AnswerCard`。只有当前卡片答案作为 `Answer | None` 保存在 `PetWindow` 内，菜单“查看当前回答”用于本次应用会话重开；新任务、失败、取消及关闭窗口清理卡片与入口。卡片只负责展示，不拥有问答状态或进程。回答到达时可接管长等待反馈；日常台词不抢占回答气泡。当前问答接线见 `.scratch/server/SPEC.md` 和 `docs/reports/server-answer-integration.md`，03.6 实施证据见 `docs/reports/answer-display.md`。
+- UI 展示入口 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback", "status"] = "interaction", task_id: str | None = None) -> None` 用于本地台词、任务反馈及短纯文字回答。`QuestionController` 校验为当前任务的 `answer_ready(task_id, answer)` 经 `AppController` 到 `PetWindow._show_answer`，后者按结构与 `DialogueBubble.fits_answer_on_one_page` 的实际分页能力分流。短答进入气泡，长答进入按需创建的 `AnswerCard`。当前回答作为 `Answer | None` 保存在 `PetWindow` 内。主窗口「查看当前回答」可重开气泡或结果卡。新任务、失败、取消及应用退出清理当前回答与入口。结果卡只负责展示，日常台词不抢占回答气泡。当前问答接线见 `.scratch/server/SPEC.md` 和 `docs/reports/server-answer-integration.md`，03.6 实施证据见 `docs/reports/answer-display.md`。
 - 本地日常台词选择是 UI 内的有限、可测试互动策略；按 click/drag_release 选择各自台词池并以既有随机概率触发，不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
 
 ### OCR 质量反馈增补（产品需求及默认提示阈值已批准）

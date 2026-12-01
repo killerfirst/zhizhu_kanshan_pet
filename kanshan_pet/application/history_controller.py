@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 
 from kanshan_pet.application.ports import HistoryRepository
@@ -17,6 +18,7 @@ class _HistoryWorker(QObject):
     ready = Signal()
     saved = Signal(object)
     listed = Signal(object)
+    thumbnail_ready = Signal(object, object)
     loaded = Signal(object, object)
     deleted = Signal(object, bool)
     failed = Signal(str, str)
@@ -29,6 +31,10 @@ class _HistoryWorker(QObject):
         self._repository_factory = repository_factory
         self._data_dir = data_dir
         self._repository: HistoryRepository | None = None
+        self._pending_thumbnails: deque[ScreenshotId] = deque()
+        self._thumbnail_timer = QTimer(self)
+        self._thumbnail_timer.setSingleShot(True)
+        self._thumbnail_timer.timeout.connect(self._make_thumbnail)
 
     @Slot()
     def initialize(self) -> None:
@@ -49,11 +55,38 @@ class _HistoryWorker(QObject):
 
     @Slot(int)
     def list(self, limit: int) -> None:
+        self._thumbnail_timer.stop()
+        self._pending_thumbnails.clear()
         try:
             self._require_repository()
-            self.listed.emit(self._repository.list_screenshots(limit))
+            items = self._repository.list_screenshots(limit)
+            self.listed.emit(items)
+            self._pending_thumbnails.extend(item.id for item in items)
+            if self._pending_thumbnails:
+                self._thumbnail_timer.start(0)
         except Exception as exc:
             self.failed.emit("list", str(exc))
+
+    @Slot()
+    def _make_thumbnail(self) -> None:
+        if not self._pending_thumbnails:
+            return
+        screenshot_id = self._pending_thumbnails.popleft()
+        thumbnail = None
+        try:
+            image = self._repository.load_original(screenshot_id)
+            if image is not None and not image.isNull():
+                thumbnail = image.scaled(
+                    image.size().boundedTo(QSize(160, 96)),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+        except Exception:
+            # The row can still offer deletion when its original cannot be read.
+            pass
+        self.thumbnail_ready.emit(screenshot_id, thumbnail)
+        if self._pending_thumbnails:
+            self._thumbnail_timer.start(0)
 
     @Slot(str)
     def load(self, value: str) -> None:
@@ -69,14 +102,18 @@ class _HistoryWorker(QObject):
     def delete(self, value: str) -> None:
         try:
             self._require_repository()
-            self.deleted.emit(
-                ScreenshotId(value), self._repository.delete_screenshot(ScreenshotId(value))
-            )
+            screenshot_id = ScreenshotId(value)
+            deleted = self._repository.delete_screenshot(screenshot_id)
+            if screenshot_id in self._pending_thumbnails:
+                self._pending_thumbnails.remove(screenshot_id)
+            self.deleted.emit(screenshot_id, deleted)
         except Exception as exc:
             self.failed.emit("delete", str(exc))
 
     @Slot()
     def shutdown(self) -> None:
+        self._thumbnail_timer.stop()
+        self._pending_thumbnails.clear()
         try:
             if self._repository is not None:
                 self._repository.close()
@@ -95,6 +132,7 @@ class HistoryController(QObject):
     ready = Signal()
     screenshot_saved = Signal(object)
     screenshots_listed = Signal(object)
+    thumbnail_ready = Signal(object, object)
     original_loaded = Signal(object, object)
     screenshot_deleted = Signal(object, bool)
     failed = Signal(str, str)
@@ -125,6 +163,7 @@ class HistoryController(QObject):
         self._worker.ready.connect(self.ready)
         self._worker.saved.connect(self.screenshot_saved)
         self._worker.listed.connect(self.screenshots_listed)
+        self._worker.thumbnail_ready.connect(self.thumbnail_ready)
         self._worker.loaded.connect(self.original_loaded)
         self._worker.deleted.connect(self.screenshot_deleted)
         self._worker.failed.connect(self.failed)

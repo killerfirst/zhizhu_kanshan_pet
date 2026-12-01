@@ -67,6 +67,7 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
             self.controller = controller
             self.shown = False
             self.guide_store = None
+            self.desktop_started = False
 
         def show(self):
             self.shown = True
@@ -74,6 +75,10 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
         def offer_first_time_guide(self, store):
             assert self.shown
             self.guide_store = store
+
+        def start_desktop_ui(self):
+            assert self.shown
+            self.desktop_started = True
 
     class FakeApplication:
         def __init__(self, argv):
@@ -102,6 +107,7 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
         assert created[0].shown
         assert created[0].controller is controllers[0]
         assert created[0].guide_store is not None
+        assert created[0].desktop_started
         assert controllers[0].started == 1
     finally:
         for widget in QApplication.topLevelWidgets():
@@ -190,7 +196,8 @@ def test_real_qt_loop_supports_click_drag_and_exit(qt_app):
         )
         observed.append(window.pos() != origin)
         QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=center)
-        window._menu.buttons[-1].click()
+        window._menu._buttons_by_label["打开主窗口"].click()
+        window._main_window.exit_button.click()
         observed.append(not window.isVisible())
         loop.quit()
 

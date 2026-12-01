@@ -71,3 +71,20 @@ def test_capture_failure_is_explicit(qt_app):
     assert isinstance(result, CaptureFailure)
     assert result.message
     service.shutdown()
+
+
+def test_missing_screen_failure_reaches_subscriber_and_allows_retry(qt_app):
+    screens = iter((None, FakeScreen()))
+    service = CaptureService(screen_provider=lambda: next(screens))
+    try:
+        failed = QSignalSpy(service.capture().completed)
+        qt_app.processEvents()
+        assert failed.count() == 1
+        assert isinstance(failed.at(0)[0], CaptureFailure)
+        retry = service.capture()
+        finished = QSignalSpy(retry.completed)
+        qt_app.processEvents()
+        assert retry.cancel()
+        assert isinstance(finished.at(0)[0], CaptureCancelled)
+    finally:
+        service.shutdown()

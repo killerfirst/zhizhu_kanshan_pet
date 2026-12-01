@@ -49,17 +49,15 @@ def test_long_manifest_error_does_not_expand_picker(qt_app):
         picker.close()
 
 
-def test_pet_menu_opens_picker_and_switches_without_losing_other_actions(
-    qt_app, tmp_path, monkeypatch
-):
+def test_main_window_opens_picker_and_switches_outfit(qt_app, tmp_path, monkeypatch):
     pet, _root = make_pet(qt_app, tmp_path, monkeypatch)
     try:
-        assert pet._menu._buttons_by_label["桌宠装扮"].isEnabled()
-        assert pet._menu._buttons_by_label["退出"].isEnabled()
-        pet._menu._buttons_by_label["桌宠装扮"].click()
+        pet.open_main_window()
+        assert pet._main_window.exit_button.isEnabled()
+        pet._main_window._nav.button(2).click()
         qt_app.processEvents()
-        assert pet._outfit_picker.isVisible()
-        pet._outfit_picker.buttons["winter"].click()
+        assert pet._main_window.outfit_picker.isVisible()
+        pet._main_window.outfit_picker.buttons["winter"].click()
         qt_app.processEvents()
         assert pet.active_outfit_id == "winter"
     finally:

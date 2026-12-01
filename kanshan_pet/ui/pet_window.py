@@ -8,8 +8,8 @@ from typing import Literal
 from uuid import UUID
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRegion
-from PySide6.QtWidgets import QApplication, QToolTip, QWidget
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QRegion
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QToolTip, QWidget
 
 from kanshan_pet.domain.animation_state import animation_for_task
 from kanshan_pet.domain.outfit import resolve_animation
@@ -30,12 +30,11 @@ from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
 from .first_time_guide import FirstTimeGuide
-from .idle_preference_picker import IdlePreferencePicker
+from .main_window import MainWindow
 from .outfit_catalog_loader import OutfitCatalogLoader
-from .outfit_picker import OutfitPicker
 from .pet_action_menu import PetActionMenu
 from .question_panel import QuestionPanel
-from .screenshot_history_window import ScreenshotHistoryWindow
+from .windows_hotkey import WindowsCaptureHotkey
 
 logger = logging.getLogger(__name__)
 
@@ -102,25 +101,21 @@ class PetWindow(QWidget):
         self._player.finished.connect(self._on_animation_finished)
         self._player.failed.connect(self._on_animation_failed)
         self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
-        self.setToolTip("右键打开菜单，选择截图识别；也可退出")
+        self.setToolTip("右键可截图识别或打开主窗口")
 
         self._menu = PetActionMenu(self)
-        self._menu.set_action_enabled("桌宠装扮", True)
-        self._outfit_picker: OutfitPicker | None = None
-        self._idle_picker: IdlePreferencePicker | None = None
         self._app_controller = app_controller
         self._question_panel = None
-        self._history_window = None
+        self._main_window: MainWindow | None = None
+        self._hotkey: WindowsCaptureHotkey | None = None
+        self._tray: QSystemTrayIcon | None = None
+        self._restore_main_after_cancel = False
         self._first_time_store: FirstTimeStore | None = None
         self._first_time_guide: FirstTimeGuide | None = None
         self._first_time_offered = False
         self._first_time_completion_attempted = False
         self._menu.action_triggered.connect(self._on_menu_action)
-        self._menu.set_action_enabled("\u622a\u56fe\u8bc6\u522b", app_controller is not None)
-        self._menu.set_action_enabled(
-            "\u622a\u56fe\u5386\u53f2",
-            app_controller is not None and hasattr(app_controller, "history_controller"),
-        )
+        self._menu.set_action_enabled("截图识别", app_controller is not None)
         if app_controller is not None:
             self._question_panel = QuestionPanel(self)
             app_controller.review_ready.connect(self._show_question_review)
@@ -134,7 +129,7 @@ class PetWindow(QWidget):
                 app_controller.long_wait_prompt.connect(self._show_long_wait_prompt)
             if hasattr(app_controller, "long_wait_resolved"):
                 app_controller.long_wait_resolved.connect(self._resolve_long_wait_prompt)
-            self._question_panel.capture_requested.connect(app_controller.begin_capture)
+            self._question_panel.capture_requested.connect(self.begin_desktop_capture)
             if hasattr(app_controller, "confirm_question"):
                 self._question_panel.ask_requested.connect(self._ask_question)
             if hasattr(app_controller, "cancel_question"):
@@ -287,6 +282,7 @@ class PetWindow(QWidget):
 
     def _show_question_review(self, task_id, draft) -> None:
         if not self._closed and self._is_current_task(task_id) and self._question_panel is not None:
+            self._bubble.dismiss_task(task_id)
             self._question_panel.show_draft(draft)
 
     def _show_capture_error(self, task_id, error) -> None:
@@ -323,10 +319,9 @@ class PetWindow(QWidget):
             if self._question_panel is not None and self._question_panel.source_task_id is not None:
                 self._question_panel.mark_stopped()
                 self._question_panel.hide()
-            if self._bubble.message_task_id != task_id:
-                self._bubble.dismiss()
-            self.show_message("请选择截图区域", kind="status", task_id=task_id)
+            self._bubble.dismiss()
         elif state_value == "ocr_pending":
+            self._restore_main_after_cancel = False
             self.show_message("正在本地识别…", kind="status", task_id=task_id)
         elif state_value == "review_required":
             self.show_message("请检查识别内容，再确认提问。", kind="status", task_id=task_id)
@@ -335,6 +330,9 @@ class PetWindow(QWidget):
             self.show_message("正在寻找答案…", kind="status", task_id=task_id)
         elif state_value in {"answer_ready", "cancelled", "failed"}:
             self._bubble.dismiss_task(task_id)
+            if state_value == "cancelled" and self._restore_main_after_cancel:
+                self.open_main_window()
+            self._restore_main_after_cancel = False
         if (
             not self._closed
             and controller is not None
@@ -397,6 +395,12 @@ class PetWindow(QWidget):
             or QGuiApplication.primaryScreen()
         )
         available = screen.availableGeometry() if screen is not None else QRect()
+        self._current_answer = answer
+        if self._main_window is not None:
+            self._main_window.answer_button.setEnabled(True)
+        self._present_answer(answer, available)
+
+    def _present_answer(self, answer: Answer, available: QRect) -> None:
         if (
             choose_answer_surface(
                 answer.text,
@@ -404,14 +408,15 @@ class PetWindow(QWidget):
             )
             == "bubble"
         ):
-            self._clear_current_answer()
-            self.show_message(answer.text, kind="answer", task_id=task_id)
-            return
-        self._current_answer = answer
-        if self._answer_card is None:
-            self._answer_card = AnswerCard(self)
-        self._menu.set_action_enabled("查看当前回答", True)
-        self._answer_card.show_answer(answer.text, self.geometry(), available)
+            if self._answer_card is not None:
+                self._answer_card.hide_card()
+            self._bubble.dismiss()
+            self.show_message(answer.text, kind="answer", task_id=str(answer.task_id))
+        else:
+            self._bubble.dismiss()
+            if self._answer_card is None:
+                self._answer_card = AnswerCard(self)
+            self._answer_card.show_answer(answer.text, self.geometry(), available)
 
     def _open_current_answer(self) -> None:
         if self._closed or self._current_answer is None:
@@ -423,18 +428,14 @@ class PetWindow(QWidget):
         ):
             self._clear_current_answer()
             return
-        screen = (
-            QGuiApplication.screenAt(self.geometry().center())
-            or self.screen()
-            or QGuiApplication.primaryScreen()
-        )
-        available = screen.availableGeometry() if screen is not None else QRect()
-        if self._answer_card is not None:
-            self._answer_card.show_answer(self._current_answer.text, self.geometry(), available)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            self._present_answer(self._current_answer, screen.availableGeometry())
 
     def _clear_current_answer(self) -> None:
         self._current_answer = None
-        self._menu.set_action_enabled("查看当前回答", False)
+        if self._main_window is not None:
+            self._main_window.answer_button.setEnabled(False)
         if self._answer_card is not None:
             self._answer_card.hide_card()
 
@@ -569,7 +570,7 @@ class PetWindow(QWidget):
             self._first_time_completion_attempted = True
             return
         guide = FirstTimeGuide(self)
-        guide.capture_requested.connect(self._begin_capture_from_first_time)
+        guide.capture_requested.connect(self.begin_desktop_capture)
         guide.dismiss_requested.connect(self._complete_first_time_guide)
         self._first_time_guide = guide
         self._position_first_time_guide()
@@ -597,11 +598,69 @@ class PetWindow(QWidget):
         if self._first_time_store is not None and not self._first_time_store.mark_completed():
             logger.warning("First-use guide completion was not persisted")
 
-    def _begin_capture_from_first_time(self) -> None:
+    def start_desktop_ui(self) -> None:
+        self._hotkey = WindowsCaptureHotkey(self.begin_desktop_capture)
+        QApplication.instance().aboutToQuit.connect(self._hotkey.close)
+        icon = QIcon(self._player.current_pixmap)
+        if QSystemTrayIcon.isSystemTrayAvailable() and not icon.isNull():
+            self._tray = QSystemTrayIcon(icon, self)
+            self._tray.setToolTip("看山 · 点击打开主窗口")
+            menu = QMenu(self)
+            menu.addAction("打开看山", self.open_main_window)
+            menu.addAction("退出看山", self.close)
+            self._tray.setContextMenu(menu)
+            self._tray.activated.connect(self._open_from_tray)
+            self._tray.show()
+        self.open_main_window()
+
+    def _open_from_tray(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.open_main_window()
+
+    def _on_menu_action(self, action: str) -> None:
+        if action == "截图识别":
+            self.begin_desktop_capture()
+        elif action == "打开主窗口":
+            self.open_main_window()
+
+    def open_main_window(self) -> None:
+        if self._closed:
+            return
+        if self._main_window is None:
+            history = getattr(self._app_controller, "history_controller", None)
+            window = MainWindow(self, self._player, history)
+            self._main_window = window
+            window.setWindowIcon(QIcon(self._player.current_pixmap))
+            window.capture_button.setEnabled(self._app_controller is not None)
+            window.answer_button.setEnabled(self._current_answer is not None)
+            status = self._hotkey.status if self._hotkey is not None else ""
+            window.hotkey_status.setText(f"全局快捷键  {status}" if status else "")
+            area = self.screen().availableGeometry()
+            window.resize(window.size().boundedTo(area.size()))
+            window.move(area.center() - window.rect().center())
+        if self._main_window.isMinimized():
+            self._main_window.showNormal()
+        else:
+            self._main_window.show()
+        self._main_window.raise_()
+        self._main_window.activateWindow()
+
+    def begin_desktop_capture(self, *, return_to_main: bool = False) -> None:
         if self._closed or self._app_controller is None:
+            return
+        controller = getattr(self._app_controller, "question_controller", None)
+        if controller is not None and controller.state == TaskState.CAPTURING:
             return
         if self._first_time_store is not None and not self._first_time_completion_attempted:
             self._complete_first_time_guide()
+        self._menu.hide()
+        self._bubble.dismiss()
+        if self._main_window is not None:
+            self._restore_main_after_cancel = return_to_main or self._main_window.isActiveWindow()
+            self._main_window.close()
         self._app_controller.begin_capture()
 
     def _is_current_task(self, task_id: str) -> bool:
@@ -657,6 +716,8 @@ class PetWindow(QWidget):
         if self._visual_state in {"idle", "idle_action"} and self._task_is_idle():
             self._play_state("idle")
         self._save_preferences()
+        if self._main_window is not None:
+            self._update_idle_options()
         return True
 
     def set_idle_actions_enabled(self, enabled: bool) -> bool:
@@ -693,8 +754,6 @@ class PetWindow(QWidget):
         old_idle_variant = self._idle_variant
         self._switching_outfit = True
         try:
-            if self._idle_picker is not None:
-                self._idle_picker.close()
             self._idle_action_timer.stop()
             self._placeholder_timer.stop()
             self._clear_press()
@@ -719,6 +778,9 @@ class PetWindow(QWidget):
                 self._show_outfit_error("装扮切换失败：动画无法播放")
                 return False
             self._save_preferences()
+            if self._main_window is not None:
+                self._update_outfit_options()
+                self._update_idle_options()
             return True
         finally:
             self._switching_outfit = False
@@ -750,12 +812,12 @@ class PetWindow(QWidget):
             self._app_controller.shutdown()
         if self._question_panel is not None:
             self._question_panel.close()
-        if self._history_window is not None:
-            self._history_window.close()
-        if self._outfit_picker is not None:
-            self._outfit_picker.close()
-        if self._idle_picker is not None:
-            self._idle_picker.close()
+        if self._hotkey is not None:
+            self._hotkey.close()
+        if self._tray is not None:
+            self._tray.hide()
+        if self._main_window is not None:
+            self._main_window.close()
         self._bubble.close()
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
@@ -765,65 +827,19 @@ class PetWindow(QWidget):
         self._menu.hide()
         super().closeEvent(event)
 
-    def _on_menu_action(self, action: str) -> None:
-        if action == "\u9000\u51fa":
-            self.close()
-        elif action == "\u622a\u56fe\u8bc6\u522b" and self._app_controller is not None:
-            self._begin_capture_from_first_time()
-        elif action == "查看当前回答":
-            self._open_current_answer()
-        elif action == "桌宠装扮":
-            QTimer.singleShot(0, self._open_outfit_picker)
-        elif action == "待机设置":
-            QTimer.singleShot(0, self._open_idle_picker)
-        elif action == "\u622a\u56fe\u5386\u53f2" and self._app_controller is not None:
-            history = getattr(self._app_controller, "history_controller", None)
-            if history is not None:
-                if self._history_window is None:
-                    self._history_window = ScreenshotHistoryWindow(history, self)
-                else:
-                    self._history_window.refresh()
-                self._history_window.show()
-                self._history_window.raise_()
+    def _update_outfit_options(self) -> None:
+        self._main_window.outfit_picker.set_outfits(
+            self._outfit_loader.discover(), self.active_outfit_id
+        )
 
-    def _open_outfit_picker(self) -> None:
-        if self._closed:
-            return
-        if self._outfit_picker is None:
-            self._outfit_picker = OutfitPicker(self)
-            self._outfit_picker.outfit_selected.connect(self.switch_outfit)
-        self._outfit_picker.set_outfits(self._outfit_loader.discover(), self.active_outfit_id)
-        position = self.mapToGlobal(self.rect().topRight())
-        screen = QGuiApplication.screenAt(position) or QGuiApplication.primaryScreen()
-        if screen is not None:
-            area = screen.availableGeometry()
-            position.setX(min(position.x(), area.right() - self._outfit_picker.width()))
-            position.setY(min(position.y(), area.bottom() - self._outfit_picker.height()))
-        self._outfit_picker.move(position)
-        self._outfit_picker.show()
-
-    def _open_idle_picker(self) -> None:
-        if self._closed:
-            return
-        if self._idle_picker is None:
-            self._idle_picker = IdlePreferencePicker(self)
-            self._idle_picker.idle_variant_selected.connect(self.select_idle_variant)
-            self._idle_picker.idle_actions_toggled.connect(self.set_idle_actions_enabled)
+    def _update_idle_options(self) -> None:
         count = len(self._catalog.variants.get("idle", ())) if self._catalog else 0
-        self._idle_picker.set_options(
+        self._main_window.idle_picker.set_options(
             count,
             self._idle_variant,
             self._idle_actions_enabled,
             has_idle_actions=bool(self._catalog and self._catalog.idle_actions),
         )
-        position = self.mapToGlobal(self.rect().topRight())
-        screen = QGuiApplication.screenAt(position) or QGuiApplication.primaryScreen()
-        if screen is not None:
-            area = screen.availableGeometry()
-            position.setX(min(position.x(), area.right() - self._idle_picker.width()))
-            position.setY(min(position.y(), area.bottom() - self._idle_picker.height()))
-        self._idle_picker.move(position)
-        self._idle_picker.show()
 
     def _show_history_error(self, operation: str, message: str) -> None:
         if not self._closed:

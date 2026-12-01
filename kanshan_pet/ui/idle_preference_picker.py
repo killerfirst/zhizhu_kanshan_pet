@@ -11,19 +11,23 @@ class IdlePreferencePicker(QWidget):
     idle_variant_selected = Signal(int)
     idle_actions_toggled = Signal(bool)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        self.setObjectName("idlePreferencePicker")
-        self.setFixedWidth(260)
-        self.setStyleSheet(
-            "QWidget#idlePreferencePicker { background: #fffdf7; border: 1px solid #d7e3e5; "
-            "border-radius: 12px; } QPushButton { border: 0; padding: 9px 18px; "
-            "text-align: left; color: #213647; }"
+    def __init__(self, parent: QWidget | None = None, *, embedded: bool = False) -> None:
+        super().__init__(
+            parent,
+            Qt.WindowType.Widget
+            if embedded
+            else Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint,
         )
+        self._embedded = embedded
+        self.setObjectName("idlePreferencePicker")
+        if not embedded:
+            self.setFixedWidth(260)
         layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._choices = QVBoxLayout()
         layout.addLayout(self._choices)
         self.actions_button = QPushButton("待机小动作", self)
+        self.actions_button.setProperty("role", "option")
         self.actions_button.setCheckable(True)
         self.actions_button.clicked.connect(self._toggle_actions)
         layout.addWidget(self.actions_button)
@@ -48,6 +52,7 @@ class IdlePreferencePicker(QWidget):
             if index == selected_index:
                 label += "（当前）"
             button = QPushButton(label, self)
+            button.setProperty("role", "option")
             button.setEnabled(index != selected_index)
             button.clicked.connect(lambda _checked=False, value=index: self._choose(value))
             self._choices.addWidget(button)
@@ -58,7 +63,8 @@ class IdlePreferencePicker(QWidget):
         self.adjustSize()
 
     def _choose(self, index: int) -> None:
-        self.close()
+        if not self._embedded:
+            self.close()
         self.idle_variant_selected.emit(index)
 
     def _toggle_actions(self, checked: bool) -> None:
@@ -73,7 +79,7 @@ class IdlePreferencePicker(QWidget):
         self.actions_button.setText(text)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Escape:
+        if not self._embedded and event.key() == Qt.Key.Key_Escape:
             self.close()
             event.accept()
             return

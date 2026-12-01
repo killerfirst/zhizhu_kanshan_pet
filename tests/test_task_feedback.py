@@ -109,7 +109,7 @@ def test_full_task_stages_keep_knowledge_behind_confirmation(qt_app):
     pet, question, capture, ocr, knowledge = setup_pet(qt_app)
     try:
         task_id = question.begin_capture()
-        assert pet._bubble.message_task_id == str(task_id)
+        assert pet._bubble.message_task_id is None
         complete_capture(capture)
         assert question.state is TaskState.OCR_PENDING
         assert pet._player.active_name == "reading"
@@ -117,7 +117,7 @@ def test_full_task_stages_keep_knowledge_behind_confirmation(qt_app):
         assert len(knowledge.requests) == 0
         ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="synthetic source"))
         assert question.state is TaskState.REVIEW_REQUIRED
-        assert pet._bubble._pages == ("请检查识别内容，再确认提问。",)
+        assert pet._bubble.message_kind is None
         assert pet._question_panel.source_task_id == task_id
         assert len(knowledge.requests) == 0
         assert question.confirm_and_ask(
@@ -153,10 +153,10 @@ def test_cancel_stale_result_and_failure_do_not_replace_new_task(qt_app):
         assert pet._player.active_name == "error"
         assert pet._bubble.message_kind == "feedback"
         assert "synthetic OCR failure" in pet._bubble._pages[0]
-        third = question.begin_capture()
-        assert pet._bubble.message_task_id == str(third)
+        question.begin_capture()
+        assert pet._bubble.message_task_id is None
         question.failed.emit(str(second), RuntimeError("late failure"))
-        assert pet._bubble.message_task_id == str(third)
+        assert pet._bubble.message_task_id is None
     finally:
         pet.close()
 
@@ -217,7 +217,7 @@ def test_new_capture_clears_previous_review_panel(qt_app):
         assert second != first
         assert pet._question_panel.source_task_id is None
         assert not pet._question_panel.isVisible()
-        assert pet._bubble.message_task_id == str(second)
+        assert pet._bubble.message_task_id is None
     finally:
         pet.close()
 
@@ -230,7 +230,8 @@ def test_empty_ocr_and_knowledge_failure_keep_review_and_retry(qt_app):
         ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text=""))
         assert question.state is TaskState.REVIEW_REQUIRED
         assert pet._question_panel.source_task_id == task_id
-        assert pet._bubble.message_kind == "feedback"
+        assert "没有识别到文字" in pet._question_panel.status_label.text()
+        assert pet._bubble.message_kind is None
         assert knowledge.requests == []
         pet._question_panel.editor.setPlainText("manual question")
         assert question.confirm_and_ask(

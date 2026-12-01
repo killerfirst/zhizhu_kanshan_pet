@@ -21,6 +21,7 @@
 | [../.scratch/dressup-change/REUSE.md](../.scratch/dressup-change/REUSE.md) | 04.2 本项目复用与外部参考分类、许可边界 | 核查装扮切换来源时 |
 | [../.scratch/dressup-change/HANDOFF.md](../.scratch/dressup-change/HANDOFF.md) | 04.2 实际修改、测试、限制与用户验收结论 | 恢复或核对装扮切换时 |
 | [reports/outfit-switching.md](reports/outfit-switching.md) | 04.2 代码、自动化、资源测量、用户验收确认与证据边界 | 审查装扮切换交付时 |
+| [reports/windows-desktop-experience.md](reports/windows-desktop-experience.md) | 04.4–04.6 Windows 联合走查、装扮来源及验收边界 | 体验主窗口、截图快捷键、历史缩略图与新装扮时 |
 | [../.scratch/preference/SPEC.md](../.scratch/preference/SPEC.md) | 已批准的 04.3 待机与偏好需求、非目标及验收标准 | 审查 04.3 范围时 |
 | [../.scratch/preference/REUSE.md](../.scratch/preference/REUSE.md) | 已批准的 04.3 开源源码研究、差异与复用分类 | 核查复用边界时 |
 | [../.scratch/preference/PLAN.md](../.scratch/preference/PLAN.md) | 已批准的 04.3 测试先行实施顺序和接口 | 核对实施与验证时 |

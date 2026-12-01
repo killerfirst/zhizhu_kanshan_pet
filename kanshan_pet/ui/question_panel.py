@@ -17,6 +17,9 @@ from PySide6.QtWidgets import (
 from kanshan_pet.domain.intent_advice import Intent, compose_question_text, suggest_intents
 from kanshan_pet.domain.question import QuestionContext, QuestionContextDraft
 
+from .bubble_geometry import bubble_rect_for_anchor
+from .desktop_theme import WIDGET_STYLE
+
 
 class QuestionPanel(QDialog):
     capture_requested = Signal()
@@ -29,7 +32,11 @@ class QuestionPanel(QDialog):
         super().__init__(parent)
         self.setWindowTitle("看山 — 审阅识别内容")
         self.setModal(False)
+        self.setStyleSheet(WIDGET_STYLE)
+        self._title = QLabel("审阅识别内容", self)
+        self._title.setProperty("role", "title")
         self.status_label = QLabel("请检查并编辑识别内容", self)
+        self.status_label.setWordWrap(True)
         self.content_kind_label = QLabel("可能是：其他/不确定", self)
         self.content_kind_label.setAccessibleName("本地内容类型提示")
         self.intent_label = QLabel("想让看山做什么？可选择，也可忽略", self)
@@ -49,19 +56,23 @@ class QuestionPanel(QDialog):
         self.own_question_button = QPushButton("自己提问", self)
         self.material_label = QLabel("识别材料（可编辑）", self)
         self.editor = QPlainTextEdit(self)
+        self.material_label.setBuddy(self.editor)
         self.editor.setPlaceholderText("识别文本会显示在这里，也可以手动输入")
         self.supplement_label = QLabel("补充问题（可选）", self)
         self.supplement_editor = QPlainTextEdit(self)
+        self.supplement_label.setBuddy(self.supplement_editor)
         self.supplement_editor.setPlaceholderText("写下你真正想问的问题")
-        self.supplement_editor.setMaximumHeight(96)
+        self.supplement_editor.setFixedHeight(66)
         self.privacy_label = QLabel(
             "确认后仅将已审阅文本提交给本项目知识服务；不发送截图原图。", self
         )
         self.privacy_label.setWordWrap(True)
+        self.privacy_label.setProperty("role", "muted")
         self.length_label = QLabel("", self)
         self.length_label.setWordWrap(True)
         self.retry_button = QPushButton("重新截图", self)
         self.ask_button = QPushButton("确认并提问", self)
+        self.ask_button.setProperty("role", "primary")
         self.continue_wait_button = QPushButton("继续等待", self)
         self.stop_wait_button = QPushButton("停止提问", self)
         self.continue_wait_button.hide()
@@ -88,6 +99,9 @@ class QuestionPanel(QDialog):
         wait_actions.addWidget(self.stop_wait_button)
         wait_actions.addStretch(1)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(7)
+        layout.addWidget(self._title)
         layout.addWidget(self.status_label)
         layout.addWidget(self.content_kind_label)
         layout.addWidget(self.intent_label)
@@ -119,7 +133,7 @@ class QuestionPanel(QDialog):
         available = QApplication.primaryScreen()
         if available is not None:
             area = available.availableGeometry()
-            self.resize(min(600, area.width()), min(540, area.height()))
+            self.resize(min(650, area.width()), min(550, area.height()))
 
     @property
     def current_text(self) -> str:
@@ -148,9 +162,23 @@ class QuestionPanel(QDialog):
             self.status_label.setText("请检查并编辑识别内容")
         else:
             self.status_label.setText("没有识别到文字；可手动输入或重新截图")
+        self._position_for_review()
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def _position_for_review(self) -> None:
+        pet = self.parentWidget()
+        screen = pet.screen() if pet is not None else self.screen()
+        if screen is None:
+            return
+        available = screen.availableGeometry().adjusted(8, 30, -8, -8)
+        self.resize(self.size().boundedTo(available.size()))
+        if pet is not None:
+            rect = bubble_rect_for_anchor(pet.frameGeometry(), self.size(), available)
+            self.move(rect.topLeft())
+        else:
+            self.move(available.center() - self.rect().center())
 
     def _show_advice(self, text: str) -> None:
         advice = suggest_intents(text)

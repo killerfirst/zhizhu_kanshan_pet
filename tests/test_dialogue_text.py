@@ -31,3 +31,19 @@ def test_newline_at_page_boundary_respects_one_line_limit(qt_app):
     pages = paginate_text(text, metrics, 140, max_lines=1)
     assert "".join(pages) == text
     assert all(len(wrapped_lines(page, metrics, 140)) <= 1 for page in pages)
+
+
+def test_cjk_punctuation_stays_with_previous_character_when_wrapping(qt_app):
+    metrics = QFontMetrics(QFont())
+    text = "中文试验。"
+    width = metrics.horizontalAdvance("中文试验")
+    assert wrapped_lines(text, metrics, width) == ("中文试", "验。")
+    assert paginate_text(text, metrics, width, max_lines=1) == ("中文试", "验。")
+
+
+def test_long_punctuation_run_still_fits_by_wrapping(qt_app):
+    metrics = QFontMetrics(QFont())
+    text = "中" + "！" * 40
+    lines = wrapped_lines(text, metrics, 100)
+    assert "".join(lines) == text
+    assert all(metrics.horizontalAdvance(line) <= 100 for line in lines)

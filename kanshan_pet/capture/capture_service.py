@@ -56,7 +56,7 @@ class CaptureService(QObject):
     def capture(self) -> CaptureHandle:
         handle = CaptureHandle(self)
         if self._closed:
-            handle._complete(CaptureFailure("截图服务已关闭"))
+            QTimer.singleShot(0, self, lambda: handle._complete(CaptureFailure("截图服务已关闭")))
             return handle
         if self._active is not None:
             self._active.cancel()
@@ -67,7 +67,8 @@ class CaptureService(QObject):
                 raise RuntimeError("没有可用的屏幕")
             overlay = self._overlay_factory(screen)
         except (RuntimeError, TypeError, ValueError) as exc:
-            self._complete(handle, CaptureFailure(str(exc)))
+            outcome = CaptureFailure(str(exc))
+            QTimer.singleShot(0, self, lambda: self._complete(handle, outcome))
             return handle
 
         handle._overlay = overlay

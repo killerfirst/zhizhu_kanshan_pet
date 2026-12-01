@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QPushButton
 
 class FakeHistory(QObject):
     screenshots_listed = Signal(object)
+    thumbnail_ready = Signal(object, object)
+    screenshot_saved = Signal(object)
     original_loaded = Signal(object, object)
     screenshot_deleted = Signal(object, bool)
     failed = Signal(str, str)
@@ -54,6 +56,10 @@ def test_history_lists_records_and_opens_original(qt_app):
     qt_app.processEvents()
     assert window.preview_dialog is not None
     assert window.preview_dialog.isVisible()
+    next(button for button in window.findChildren(QPushButton) if button.text() == "删除").click()
+    assert history.delete_requests == [ScreenshotId("one")]
+    history.screenshot_deleted.emit(ScreenshotId("one"), True)
+    assert window.preview_dialog is None
     window.close()
 
 
@@ -91,10 +97,22 @@ def test_cancelled_delete_does_not_call_repository(qt_app):
 def test_unreadable_original_is_reported_to_user(qt_app):
     history = FakeHistory()
     window = ScreenshotHistoryWindow(history)
-    history.original_loaded.emit(ScreenshotId("broken"), None)
-    qt_app.processEvents()
-    assert window.status.text()
-    window.close()
+    try:
+        window.show()
+        key = ScreenshotId("broken")
+        history.screenshots_listed.emit(
+            (ScreenshotHistoryItem(key, datetime.now(UTC), "screenshots/broken.png", 10, 8),)
+        )
+        history.thumbnail_ready.emit(key, None)
+        assert window._thumbnails[key].text() == "原图无法读取"
+        next(
+            button for button in window.findChildren(QPushButton) if button.text() == "查看"
+        ).click()
+        history.original_loaded.emit(key, None)
+        assert "原图无法读取" in window.status.text()
+        assert window.preview_dialog is None
+    finally:
+        window.close()
 
 
 def test_refresh_requests_current_repository_state(qt_app):

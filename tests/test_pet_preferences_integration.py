@@ -135,14 +135,15 @@ def test_disabled_idle_actions_stop_timer_and_enable_rearms(qt_app, tmp_path, mo
         assert not pet._idle_action_timer.isActive()
 
 
-def test_idle_popup_explains_missing_actions_and_applies_toggle(qt_app, tmp_path, monkeypatch):
+def test_idle_page_explains_missing_actions_and_applies_toggle(qt_app, tmp_path, monkeypatch):
     root = make_root(tmp_path)
     path = tmp_path / "preferences.json"
     pet = make_pet(qt_app, root, path, monkeypatch)
     try:
-        pet._on_menu_action("待机设置")
+        pet.open_main_window()
+        pet._main_window._nav.button(3).click()
         qt_app.processEvents()
-        picker = pet._idle_picker
+        picker = pet._main_window.idle_picker
         QTest.mouseClick(picker.actions_button, Qt.MouseButton.LeftButton)
         assert not pet.idle_actions_enabled
         assert not PreferenceStore(path).load().preferences.idle_actions_enabled
@@ -150,7 +151,8 @@ def test_idle_popup_explains_missing_actions_and_applies_toggle(qt_app, tmp_path
         assert "当前装扮没有待机小动作" in picker.actions_button.text()
 
         assert pet.switch_outfit("winter")
-        pet._on_menu_action("待机设置")
+        pet.open_main_window()
+        pet._main_window._nav.button(3).click()
         qt_app.processEvents()
         assert "已关闭" in picker.actions_button.text()
         assert "当前装扮没有待机小动作" not in picker.actions_button.text()
@@ -201,7 +203,7 @@ def test_task_animation_has_priority_over_idle_changes(qt_app, tmp_path, monkeyp
         pet.close()
 
 
-def test_menu_selection_saves_and_failed_write_keeps_session(qt_app, tmp_path, monkeypatch):
+def test_main_window_selection_saves_and_failed_write_keeps_session(qt_app, tmp_path, monkeypatch):
     import kanshan_pet.ui.pet_window as module
 
     root = make_root(tmp_path)
@@ -209,11 +211,12 @@ def test_menu_selection_saves_and_failed_write_keeps_session(qt_app, tmp_path, m
     pet = make_pet(qt_app, root, path, monkeypatch)
     try:
         assert pet.switch_outfit("winter")
-        pet._on_menu_action("待机设置")
+        pet.open_main_window()
+        pet._main_window._nav.button(3).click()
         qt_app.processEvents()
-        assert pet._idle_picker.isVisible()
-        assert list(pet._idle_picker.buttons) == [0, 1, 2]
-        pet._idle_picker.buttons[1].click()
+        assert pet._main_window.idle_picker.isVisible()
+        assert list(pet._main_window.idle_picker.buttons) == [0, 1, 2]
+        pet._main_window.idle_picker.buttons[1].click()
         assert pet.idle_variant == 1
         assert PreferenceStore(path).load().preferences.idle_variant == 1
 
@@ -287,15 +290,17 @@ def test_missing_variant_file_rejects_outfit_and_uses_classic(qt_app, tmp_path, 
         pet.close()
 
 
-def test_switch_closes_old_idle_picker_and_close_releases_resources(qt_app, tmp_path, monkeypatch):
+def test_switch_refreshes_idle_page_and_close_releases_resources(qt_app, tmp_path, monkeypatch):
     root = make_root(tmp_path)
     pet = make_pet(qt_app, root, tmp_path / "preferences.json", monkeypatch)
     assert pet.switch_outfit("winter")
-    pet._open_idle_picker()
-    assert pet._idle_picker.isVisible()
+    pet.open_main_window()
+    pet._main_window._nav.button(3).click()
+    assert pet._main_window.idle_picker.isVisible()
     assert pet.switch_outfit("classic")
-    assert not pet._idle_picker.isVisible()
+    assert list(pet._main_window.idle_picker.buttons) == [0]
     pet.close()
+    assert not pet._main_window.isVisible()
     assert not pet._idle_action_timer.isActive()
     assert not pet._placeholder_timer.isActive()
     assert pet._player.active_movie is None
