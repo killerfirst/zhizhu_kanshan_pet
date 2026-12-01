@@ -9,14 +9,15 @@ from uuid import UUID
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRegion
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from kanshan_pet.domain.animation_state import animation_for_task
+from kanshan_pet.domain.outfit import resolve_animation
 from kanshan_pet.domain.question import Answer, KnowledgeError
 from kanshan_pet.domain.task import TaskState
 from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 
-from .animation_catalog import CharacterCatalog, load_catalog
+from .animation_catalog import DEFAULT_MANIFEST, CharacterCatalog, load_catalog
 from .animation_player import AnimationPlayer
 from .answer_card import AnswerCard
 from .answer_display import choose_answer_surface
@@ -24,6 +25,8 @@ from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
 from .first_time_guide import FirstTimeGuide
+from .outfit_catalog_loader import OutfitCatalogLoader
+from .outfit_picker import OutfitPicker
 from .pet_action_menu import PetActionMenu
 from .question_panel import QuestionPanel
 from .screenshot_history_window import ScreenshotHistoryWindow
@@ -52,6 +55,8 @@ class PetWindow(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
+        self._outfit_loader = OutfitCatalogLoader(DEFAULT_MANIFEST.parent)
+        self._switching_outfit = False
         try:
             self._catalog: CharacterCatalog | None = load_catalog()
         except ValueError as exc:
@@ -67,6 +72,8 @@ class PetWindow(QWidget):
         self.setToolTip("右键打开菜单，选择截图识别；也可退出")
 
         self._menu = PetActionMenu(self)
+        self._menu.set_action_enabled("桌宠装扮", True)
+        self._outfit_picker: OutfitPicker | None = None
         self._app_controller = app_controller
         self._question_panel = None
         self._history_window = None
@@ -438,11 +445,12 @@ class PetWindow(QWidget):
             return
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
+        resolved = resolve_animation(self._catalog, state) if self._catalog is not None else None
         if self._catalog is not None and state not in self._catalog.animations:
             state = "idle"
         self._visual_state = state
         if self._catalog is not None:
-            choices = (self._catalog.animations[state],) + self._catalog.variants.get(state, ())
+            choices = (resolved,) + self._catalog.variants.get(state, ())
             index = self._variant_indices.get(state, 0)
             self._variant_indices[state] = index + 1
             self._player.play(state, choices[index % len(choices)])
@@ -488,7 +496,7 @@ class PetWindow(QWidget):
             self._play_state("idle")
 
     def _on_animation_failed(self, name: str) -> None:
-        if self._closed:
+        if self._closed or self._switching_outfit:
             return
         logger.warning("Animation failed: %s", name)
         if name == "idle":
@@ -569,6 +577,55 @@ class PetWindow(QWidget):
             self._terminal_reaction_played = reaction
         self._play_state(animation_for_task(state))
 
+    @property
+    def active_outfit_id(self) -> str:
+        return self._catalog.outfit_id if self._catalog is not None else "classic"
+
+    def switch_outfit(self, outfit_id: str) -> bool:
+        """Validate before replacing the active catalog, then replay the task state."""
+        if self._closed or self._switching_outfit:
+            return False
+        if self._catalog is not None and outfit_id == self._catalog.outfit_id:
+            return True
+        try:
+            candidate = self._outfit_loader.load(outfit_id)
+        except ValueError as exc:
+            self._show_outfit_error(f"装扮切换失败：{exc}")
+            return False
+        old_catalog = self._catalog
+        old_state = self._visual_state
+        old_variants = self._variant_indices.copy()
+        old_idle_index = self._idle_action_index
+        self._switching_outfit = True
+        try:
+            self._idle_action_timer.stop()
+            self._placeholder_timer.stop()
+            self._clear_press()
+            self._player.clear()
+            self._catalog = candidate
+            self._variant_indices.clear()
+            self._idle_action_index = 0
+            self._restore_task_animation()
+            if self._player.active_movie is None:
+                self._player.clear()
+                self._catalog = old_catalog
+                self._variant_indices = old_variants
+                self._idle_action_index = old_idle_index
+                if old_catalog is not None:
+                    self._play_state(old_state if old_state in old_catalog.animations else "idle")
+                else:
+                    self._visual_state = "idle"
+                    self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
+                    self.update()
+                self._show_outfit_error("装扮切换失败：动画无法播放")
+                return False
+            return True
+        finally:
+            self._switching_outfit = False
+
+    def _show_outfit_error(self, message: str) -> None:
+        QToolTip.showText(self.mapToGlobal(self.rect().topRight()), message, self)
+
     def _clear_press(self) -> None:
         self._press_local = None
         self._press_global = None
@@ -595,10 +652,12 @@ class PetWindow(QWidget):
             self._question_panel.close()
         if self._history_window is not None:
             self._history_window.close()
+        if self._outfit_picker is not None:
+            self._outfit_picker.close()
         self._bubble.close()
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
-        self._player.stop()
+        self._player.clear()
         self._clear_press()
         self._visual_state = "idle"
         self._menu.hide()
@@ -611,6 +670,8 @@ class PetWindow(QWidget):
             self._begin_capture_from_first_time()
         elif action == "查看当前回答":
             self._open_current_answer()
+        elif action == "桌宠装扮":
+            QTimer.singleShot(0, self._open_outfit_picker)
         elif action == "\u622a\u56fe\u5386\u53f2" and self._app_controller is not None:
             history = getattr(self._app_controller, "history_controller", None)
             if history is not None:
@@ -620,6 +681,22 @@ class PetWindow(QWidget):
                     self._history_window.refresh()
                 self._history_window.show()
                 self._history_window.raise_()
+
+    def _open_outfit_picker(self) -> None:
+        if self._closed:
+            return
+        if self._outfit_picker is None:
+            self._outfit_picker = OutfitPicker(self)
+            self._outfit_picker.outfit_selected.connect(self.switch_outfit)
+        self._outfit_picker.set_outfits(self._outfit_loader.discover(), self.active_outfit_id)
+        position = self.mapToGlobal(self.rect().topRight())
+        screen = QGuiApplication.screenAt(position) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            position.setX(min(position.x(), area.right() - self._outfit_picker.width()))
+            position.setY(min(position.y(), area.bottom() - self._outfit_picker.height()))
+        self._outfit_picker.move(position)
+        self._outfit_picker.show()
 
     def _show_history_error(self, operation: str, message: str) -> None:
         if not self._closed:

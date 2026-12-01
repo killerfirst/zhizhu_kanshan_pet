@@ -70,6 +70,15 @@ class AnimationPlayer(QObject):
         self.current_pixmap = QPixmap()
         self.hit_region = QRegion()
 
+    def clear(self) -> None:
+        """Release all movies and rendered frames when changing outfits or closing."""
+        self.stop()
+        for movie in self._movies.values():
+            movie.setParent(None)
+            movie.deleteLater()
+        self._movies.clear()
+        self._frames.clear()
+
     def _on_frame(self, movie: QMovie, number: int) -> None:
         if movie is not self.active_movie or self._active_spec is None:
             return

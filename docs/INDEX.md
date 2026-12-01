@@ -16,6 +16,11 @@
 | [../.scratch/dress-up pack/REUSE.md](../.scratch/dress-up%20pack/REUSE.md) | 04.1 外部参考与本项目动画代码复用分类 | 核查来源、许可与复用边界时 |
 | [../.scratch/dress-up pack/HANDOFF.md](../.scratch/dress-up%20pack/HANDOFF.md) | 04.1 实际改动、测试结果、未提交状态与用户验收结论 | 恢复任务或检查交付状态时 |
 | [reports/outfit-pack-format.md](reports/outfit-pack-format.md) | 04.1 代码、测试、性能、用户验收结论及证据边界 | 审查装扮包格式交付时 |
+| [../.scratch/dressup-change/SPEC.md](../.scratch/dressup-change/SPEC.md) | 已批准的 04.2 装扮切换范围、非目标与验收标准 | 审查或实施装扮切换时 |
+| [../.scratch/dressup-change/PLAN.md](../.scratch/dressup-change/PLAN.md) | 已批准的 04.2 测试先行实施顺序、文件及验收计划 | 审查装扮切换实施时 |
+| [../.scratch/dressup-change/REUSE.md](../.scratch/dressup-change/REUSE.md) | 04.2 本项目复用与外部参考分类、许可边界 | 核查装扮切换来源时 |
+| [../.scratch/dressup-change/HANDOFF.md](../.scratch/dressup-change/HANDOFF.md) | 04.2 实际修改、测试、限制与用户验收结论 | 恢复或核对装扮切换时 |
+| [reports/outfit-switching.md](reports/outfit-switching.md) | 04.2 代码、自动化、资源测量、用户验收确认与证据边界 | 审查装扮切换交付时 |
 | [../.scratch/first_time/SPEC.md](../.scratch/first_time/SPEC.md) | 已批准且实现通过人工验收的 03.7 首次使用引导目标、范围与验收标准 | 审查首次使用引导时 |
 | [../.scratch/first_time/REUSE.md](../.scratch/first_time/REUSE.md) | 已批准的 03.7 开源复用评估：首启状态、桌宠引导、人格/任务问答边界和进程生命周期 | 审查复用方案或制定实施计划时 |
 | [../.scratch/first_time/PLAN.md](../.scratch/first_time/PLAN.md) | 已批准的 03.7 实施计划：本地状态、可操作引导、应用接线和逐步验收 | 审查实施方案与测试顺序时 |

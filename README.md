@@ -53,15 +53,15 @@ uv run --locked --all-packages pytest -q tests/server/test_prompt.py tests/serve
 
 截图成功后，客户端会将完整框选原图以 PNG 保存到本地应用数据目录，并保留 90 天；即使 OCR 失败也会保存，取消或失败的截图不会生成历史记录。右键菜单的“截图历史”可打开原图并删除单条记录。截图历史只保存图片及必要元数据，不保存 OCR 文本、问题或回答，也不会上传网络。Windows 人工验收已通过，自动化验证及存储位置见 [截图历史交付报告](docs/reports/screenshot-history.md)。
 
-当前自定义桌宠菜单是后续界面的承载入口：“设置”和“桌宠装扮”仍是未开放的占位项。可扩展方向及依赖关系如下：
+当前自定义桌宠菜单已提供“桌宠装扮”入口，可在本次运行期间选择本地有效装扮；“设置”仍是未开放的占位项。可扩展方向及依赖关系如下：
 
 - **菜单视觉美化**：可独立改进分组、图标、动效、间距和主题；沿用现有菜单容器及动作接线，不需要改变截图历史存储、OCR 或桌宠状态架构。
 - **历史缩略图**：以已保存的完整 PNG 原图为数据源，增加可重建的派生缩略图/缓存；不重复保存第二份“原图”，并与原图删除、90 天清理保持一致。
 - **问答历史**：待知乎问答接入和历史字段/保留策略获批后，通过截图历史 ID 关联已确认的问题与回答；复用原图，按单独设计增加数据库字段或关联结构与迁移。
 - **应用设置**：需另行确定设置项、默认值、持久化格式和校验策略，再把菜单占位项连接到设置界面。
-- **桌宠设置与装扮**：需先确定可用素材目录/清单、授权边界及动画切换规则，再设计装扮界面；复用现有角色资源目录和动画播放能力，不把素材管理混入截图历史模块。
+- **桌宠设置与装扮偏好**：跨重启记住装扮、待机变体与小动作开关留在 04.3；完整菜单与设置界面留在 04.4，不把素材管理混入截图历史模块。
 
-以上均为后续扩展方向，不代表已实现或已完成详细设计；任务与依赖见 [ROADMAP.md](ROADMAP.md)。
+上述未完成项的任务与依赖见 [ROADMAP.md](ROADMAP.md)。
 
 真实拖拽松手时，角色进入贴边阈值范围会吸附到当前屏幕可用区外边缘；当前默认阈值为 48 Qt 逻辑像素。有效点击和拖拽松手各有 30% 概率显示本地固定台词。短回答使用纯文本漫画气泡逐字显示，最多十行且一页读完；普通互动、状态与反馈仍按最多四行分页，日常单页台词显示完约 3 秒后自动收起。结构化或超出气泡容量的回答使用可滚动、可复制的 Markdown 结果卡；关闭后可从桌宠右键菜单“查看当前回答”重开，直到新任务替换。截图 OCR 文字确认在独立的基础审阅窗口中完成。回答展示已获用户人工验收确认，详见 [03.6 交付报告](docs/reports/answer-display.md)。
 
@@ -87,11 +87,13 @@ OCR 质量反馈的 Windows 人工验收已通过：空结果重拍提示、低�
 
 ### 替换和增加动画
 
-当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。04.1 定义的 v2 独立装扮包放在 `outfits/<outfit_id>/`，每包有自己的 `manifest.json` 和 `animations/`；用户已确认 04.1 人工验收通过，逐项实机记录未提供。当前应用仍只加载根目录 v1 包，自动发现与切换留到 04.2。v2 可选 `feeding_wait` 与 `chewing` 目前只是素材状态，不会触发投喂。格式、字段和同包回退见 [装扮包格式](docs/design/OUTFIT-PACK.md) 与 [动画状态](docs/design/ANIMATION-STATES.md)，验收证据边界见 [04.1 交付报告](docs/reports/outfit-pack-format.md)。
+当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。04.1 定义的 v2 独立装扮包放在 `outfits/<outfit_id>/`，每包有自己的 `manifest.json` 和 `animations/`；用户已确认 04.1 人工验收通过，逐项实机记录未提供。04.2 应用内发现和会话内切换已获用户人工验收通过。v2 可选 `feeding_wait` 与 `chewing` 目前只是素材状态，不会触发投喂。格式、字段和同包回退见 [装扮包格式](docs/design/OUTFIT-PACK.md) 与 [动画状态](docs/design/ANIMATION-STATES.md)，验收证据边界见 [04.1 交付报告](docs/reports/outfit-pack-format.md) 和 [04.2 交付报告](docs/reports/outfit-switching.md)。
 
 - **替换现有动画**：用新的透明 GIF 替换同名文件，或修改对应 `file` 文件名。按 GIF 原画布像素更新 `source_box: [x, y, width, height]`，确保覆盖所有帧；`clicked`、`answering`、`error` 等一次性动作还要设置足够播放完整动作的 `max_duration_ms`。重启桌宠查看效果。
 - **增加同一动作的动画**：把新 GIF 放进 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下，进入该状态时会轮换播放；变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数 `idle_action_interval_ms`。
-- **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。状态名契约在 `kanshan_pet/domain/outfit.py`；任务动作映射在 `kanshan_pet/domain/animation_state.py`，点击、拖拽由 `kanshan_pet/ui/pet_window.py` 的事件方法触发，并须补测试。新增业务阶段先按架构流程审查；多套装扮发现与切换仍属 04.2。
+- **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。状态名契约在 `kanshan_pet/domain/outfit.py`；任务动作映射在 `kanshan_pet/domain/animation_state.py`，点击、拖拽由 `kanshan_pet/ui/pet_window.py` 的事件方法触发，并须补测试。新增业务阶段先按架构流程审查。
+
+**切换装扮（04.2，已通过人工验收）：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 `animations/*.gif`，重启客户端后右键看山，选择“桌宠装扮”，再选择新装扮；`classic` 可切回。列表会标出当前项和无效包，无效原因可悬停查看。切换只在本次运行中生效；不会保存偏好或触发投喂。仓库目前只附带 `classic` 正式素材；新增素材须先核查授权。自动化、验收确认与证据边界见 [04.2 交付报告](docs/reports/outfit-switching.md)。
 
 改动后运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py tests/test_task_feedback.py`，再在 Windows 桌面检查动作、透明区域、点击拖拽和退出。更多实现与验收边界见 [03.5 交付记录](docs/reports/task-feedback.md)。
 

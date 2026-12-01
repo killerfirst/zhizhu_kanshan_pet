@@ -111,10 +111,10 @@ flowchart LR
 | `QuestionContextBuilder` | 从 OCR 结果生成可审阅草稿，不自行外发、不推断问题 | `build(result: OCRResult) -> QuestionContextDraft`; 优先使用 `structured_text`，缺失回退 `text`；输入无可用文本返回 `NoRecognizedText` |
 | `KnowledgeClient` | 调用自有 FastAPI 知识服务，硬超时、取消和响应校验 | `ask(context: QuestionContext, task_id: TaskId) -> bool`; `cancel(task_id: TaskId) -> bool`; 请求只含确认后的问题文本和关联 ID；服务错误转为 `KnowledgeError`；默认为请求设 305 秒总上限 |
 | `HistoryRepository` | 历史记录唯一读写边界 | `save(entry: HistoryEntry) -> None`; `get(entry_id: str) -> HistoryEntry | None`; `search(query: str, limit: int) -> Sequence[HistoryEntry]`; `delete(entry_id: str) -> bool`; SQL/迁移错误显式上抛 `HistoryError`。此接口待保存策略批准 |
-| `OutfitCatalogLoader`（Phase 04，新） | 发现并校验 `character.json` / `outfits/*` / 根 manifest；解析 v1/v2；失败不加载半套 | `load(outfit_id) -> OutfitCatalog`；核心状态缺失/路径非法/尺寸不一致时抛错并给出原因 |
-| `ActiveOutfitResolver`（Phase 04，新） | 持有当前装扮；所有状态动画只在当前装扮内解析 | `resolve(state: AnimationState) -> AnimationSpec`；缺可选状态返回当前装扮 `idle`；禁止跨装扮 |
-| `AnimationPlayer`（Phase 04 扩展） | 播放当前装扮动画；切换时清理缓存 | 保留 `play/stop`；新增 `clear()` 停止并释放 `QMovie`/帧缓存；切换/退出调用 |
-| `PetWindow`（Phase 04 扩展） | 活动装扮、基础/临时状态、菜单/设置入口 | `switch_outfit(outfit_id)`；`apply_animation_state(state)`；切换不取消任务、不改变几何；点击/拖拽为临时动作 |
+| `OutfitCatalogLoader`（04.2 已验收） | 在现有角色根目录发现 `classic` 与 `outfits/*`，调用 04.1 单包加载器校验；失败不加载半套 | `discover() -> tuple[OutfitChoice, ...]`；`load(outfit_id) -> CharacterCatalog`，未知/非法包抛 `ValueError`；v2 使用根包尺寸校验 |
+| 活动装扮解析（04.2 已验收） | `PetWindow` 唯一持有活动 `CharacterCatalog`；`domain/outfit.py` 的 `resolve_animation(catalog, state)` 只解析传入的包 | 缺可选状态返回活动包 `idle`，禁止跨装扮；未另建第二份可变 `ActiveOutfitResolver` |
+| `AnimationPlayer`（04.2 已验收） | 播放当前装扮动画；切换时清理缓存 | 保留 `play/stop`；`clear()` 停止并释放 `QMovie`/帧缓存；切换/退出调用 |
+| `PetWindow`（04.2 已验收） | 活动装扮、基础/临时状态、菜单入口 | `switch_outfit(outfit_id: str) -> bool`、`active_outfit_id: str`；切换不取消任务、不改变几何；点击/拖拽为临时动作 |
 | `PetActionMenu`（Phase 04 扩展） | 分组/子菜单：截图识别、历史、装扮、待机、设置、退出 | 保留动作标签契约；装扮/待机子菜单显示当前项；非法装扮显示原因 |
 | `PetSettingsDialog`（Phase 04，新） | 最小设置：装扮、默认待机、待机小动作 | 关闭即保存；只读写 `PetPreferences`；不做完整设置/主题编辑器 |
 | `ScreenshotHistoryWindow`（Phase 04.5 扩展） | 截图历史列表带缩略图 | 只通过 `HistoryController` 读取；缩略图缺失可重建；删除/90 天一致 |
@@ -209,10 +209,10 @@ sequenceDiagram
 - 用户选择意图或输入补充问题后，UI 组装 `QuestionContext.text`（任务 + 材料 + 补充问题），再调用现有 `confirm_and_ask`。
 - 确认前零请求；不新增 `TaskState`；不新增第二次模型调用。
 
-### 7.2 装扮切换（Phase 04，待实施）
+### 7.2 装扮切换（Phase 04.2，已获用户人工验收）
 
-- `ActiveOutfitResolver` 持有当前装扮；所有状态只在当前装扮内解析；缺可选状态用当前装扮 `idle`。
-- 切换时序：完整加载/校验 → 失败保留当前 → 停止播放器、清理缓存、重置索引/计时器 → 换 catalog → 按当前基础状态重播 → 保持窗口位置/尺寸/命中区域 → 持久化偏好。
+- `PetWindow` 持有当前 `CharacterCatalog`；通过 `resolve_animation(catalog, state)` 只在当前装扮内解析，缺可选状态用当前装扮 `idle`。
+- 切换时序：完整加载/校验 → 失败保留当前 → 停止播放器、清理缓存、重置索引/计时器 → 换 catalog → 按当前基础状态重播 → 保持窗口位置/尺寸/命中区域。活动装扮会话内有效；持久化偏好与重启恢复按已批准的 04.2 规格留到 04.3。
 - 切换不取消当前截图/问答任务；旧任务 ID/取消/超时机制不变。
 
 ## 8. 并发、取消、异常与资源生命周期

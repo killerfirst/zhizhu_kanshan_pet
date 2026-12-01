@@ -330,6 +330,29 @@ def test_player_switches_without_leaving_old_movie_running(qt_app):
     assert not player.is_playing
 
 
+def test_clear_releases_old_outfit_movies_and_all_frame_caches(qt_app):
+    from kanshan_pet.ui.animation_catalog import load_catalog
+    from kanshan_pet.ui.animation_player import AnimationPlayer
+
+    catalog = load_catalog()
+    player = AnimationPlayer()
+    assert player.play("idle", catalog.animations["idle"])
+    qt_app.processEvents()
+    old_movie = player.active_movie
+    assert player._movies
+    player.clear()
+    assert not player.is_playing
+    assert player.active_movie is None
+    assert not player._movies
+    assert not player._frames
+    assert not player._end_of_cycle.isActive()
+    assert not player._watchdog.isActive()
+    assert player.current_pixmap.isNull()
+    assert player.play("idle", catalog.animations["idle"])
+    assert player.active_movie is not old_movie
+    player.clear()
+
+
 def test_v2_feeding_states_play_and_release_movie(qt_app, tmp_path):
     from kanshan_pet.ui.animation_catalog import load_catalog
     from kanshan_pet.ui.animation_player import AnimationPlayer
