@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap, QPolygon
 from PySide6.QtWidgets import QWidget
 
-from .desktop_theme import INK, MINT, WHITE
+from .desktop_theme import EDGE, GOLD, INK, WHITE, pixel_outline
 
 
 class CaptureOverlay(QWidget):
@@ -101,43 +101,79 @@ class CaptureOverlay(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.drawImage(self.rect(), self._frame)
-        painter.fillRect(self.rect(), QColor(17, 33, 27, 137))
+        painter.fillRect(self.rect(), QColor(22, 26, 38, 115))
         if self._start is not None and self._end is not None:
             selection = QRect(self._start, self._end).normalized().intersected(self.rect())
             painter.save()
             painter.setClipRect(selection)
             painter.drawImage(self.rect(), self._frame)
             painter.restore()
-            painter.setPen(QPen(QColor(19, 40, 31, 225), 4))
-            painter.drawRect(selection.adjusted(1, 1, -1, -1))
-            painter.setPen(QPen(QColor(MINT), 2))
-            painter.drawRect(selection.adjusted(1, 1, -1, -1))
+            self._draw_selection(painter, selection)
             x0, y0, x1, y1 = self._pixel_bounds()
-            badge = f"{x1 - x0} × {y1 - y0} 像素  ·  松开截图"
-            y = selection.top() - 44 if selection.top() >= 48 else selection.bottom() + 6
-            self._draw_badge(painter, badge, selection.center().x(), y)
+            size = f"{x1 - x0} × {y1 - y0}"
+            above = selection.top() >= 37
+            below = selection.bottom() <= self.height() - 38
+            if above and below:
+                self._draw_badge(
+                    painter, size, selection.left() + 12, selection.top() - 33, fill=GOLD
+                )
+                self._draw_badge(
+                    painter, "Esc 取消", selection.right() - 88, selection.bottom() + 5
+                )
+            else:
+                badge_y = selection.top() - 33 if above else selection.bottom() + 5 if below else 8
+                self._draw_badge(
+                    painter, f"{size}   ·   Esc 取消", selection.left() + 12, badge_y, fill=GOLD
+                )
         else:
-            self._draw_badge(painter, "拖动选择截图区域  ·  Esc 取消", self.rect().center().x(), 22)
+            text = "拖动选择截图区域   ·   Esc 取消"
+            self._draw_badge(painter, text, self.width() // 2, 22, centered=True)
         painter.end()
 
-    def _draw_badge(self, painter: QPainter, text: str, center: int, y: int) -> None:
+    @staticmethod
+    def _draw_selection(painter: QPainter, selection: QRect) -> None:
+        if selection.width() < 4 or selection.height() < 4:
+            return
+        outline = selection.adjusted(1, 1, -1, -1)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(EDGE), 4))
+        painter.drawRect(outline)
+        painter.setPen(QPen(QColor(GOLD), 2))
+        painter.drawRect(outline)
+        if min(selection.width(), selection.height()) < 28:
+            return
+        painter.setPen(QPen(QColor(EDGE), 2))
+        painter.setBrush(QColor(GOLD))
+        corner = ((-3, -3), (10, -3), (10, 2), (2, 2), (2, 10), (-3, 10))
+        for origin, dx, dy in (
+            (outline.topLeft(), 1, 1),
+            (outline.topRight(), -1, 1),
+            (outline.bottomLeft(), 1, -1),
+            (outline.bottomRight(), -1, -1),
+        ):
+            painter.drawPolygon(QPolygon([origin + QPoint(dx * x, dy * y) for x, y in corner]))
+
+    def _draw_badge(
+        self, painter: QPainter, text: str, x: int, y: int, *, fill: str = WHITE, centered=False
+    ) -> None:
         if self.width() < 250 or self.height() < 80:
             return
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         font = painter.font()
         font.setPixelSize(15)
+        font.setBold(True)
         painter.setFont(font)
-        width = painter.fontMetrics().horizontalAdvance(text) + 30
-        box = QRectF(
-            max(6, min(center - width // 2, self.width() - width - 6)),
-            max(6, min(y, self.height() - 44)),
+        width = painter.fontMetrics().horizontalAdvance(text) + 20
+        left = x - width // 2 if centered else x
+        box = QRect(
+            max(6, min(left, self.width() - width - 6)),
+            max(6, min(y, self.height() - 36)),
             width,
-            36,
+            29,
         )
-        painter.setPen(QPen(QColor(MINT), 1))
-        painter.setBrush(QColor(INK))
-        painter.drawRoundedRect(box, 9, 9)
-        painter.setPen(QColor(WHITE))
+        painter.setPen(QPen(QColor(EDGE), 2))
+        painter.setBrush(QColor(fill))
+        painter.drawPolygon(pixel_outline(box))
+        painter.setPen(QColor(INK))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def closeEvent(self, event) -> None:

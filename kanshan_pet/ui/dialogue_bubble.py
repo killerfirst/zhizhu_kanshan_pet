@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPoly
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .bubble_geometry import bubble_rect_for_anchor
-from .desktop_theme import BORDER, PINE, WHITE, WIDGET_STYLE
+from .desktop_theme import BORDER, EDGE, WHITE, WIDGET_STYLE, pixel_outline
 from .dialogue_text import graphemes, paginate_text, typing_interval_ms, wrapped_lines
 from .follow_up_actions import FollowUpActions
 
@@ -238,7 +238,7 @@ class DialogueBubble(QWidget):
             body.adjust(inset, 0, 0, 0)
         else:
             body.adjust(0, 0, -inset, 0)
-        color = PINE if self._kind in {"answer", "feedback"} else BORDER
+        color = EDGE if self._kind in {"answer", "feedback"} else BORDER
         painter.setPen(QColor(color))
         painter.setBrush(QColor(WHITE))
         anchor = self._anchor.center() - self.pos()
@@ -253,7 +253,8 @@ class DialogueBubble(QWidget):
             tip = 1 if self._tail_side == "left" else self.width() - 1
             points = [QPoint(int(x), y - 9), QPoint(int(x), y + 9), QPoint(tip, y)]
         path = QPainterPath()
-        path.addRoundedRect(body, 14, 14)
+        path.addPolygon(QPolygonF(pixel_outline(body.toRect(), step=4)))
+        path.closeSubpath()
         tail = QPainterPath()
         tail.addPolygon(QPolygonF(points))
         tail.closeSubpath()

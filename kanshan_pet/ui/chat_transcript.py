@@ -16,7 +16,7 @@ def chat_avatar(catalog=None, *, mine: bool = False) -> QPixmap:
     painter = QPainter(avatar)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    background = QColor("#dcece3" if mine else "#f4e7cc")
+    background = QColor("#f6e5c0" if mine else "#f8e6bd")
     clip = QPainterPath()
     clip.addRoundedRect(QRectF(0, 0, size, size), 11, 11)
     painter.setClipPath(clip)
@@ -43,7 +43,7 @@ def chat_avatar(catalog=None, *, mine: bool = False) -> QPixmap:
                 return avatar
     # A neutral profile silhouette if no local portrait is available.
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#598371" if mine else "#9b815b"))
+    painter.setBrush(QColor("#735d3b" if mine else "#9b815b"))
     painter.drawEllipse(QRectF(15, 8, 12, 12))
     painter.drawRoundedRect(QRectF(9, 22, 24, 18), 8, 8)
     painter.end()
@@ -75,9 +75,9 @@ class ChatMessage(QWidget):
         self.bubble.setWordWrap(True)
         self.bubble.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.bubble.setStyleSheet(
-            f"QLabel {{ color: {INK}; background: {'#dceee2' if mine else WHITE}; "
-            f"border: 1px solid {'#c4dfd0' if mine else BORDER}; "
-            "border-radius: 12px; padding: 10px 12px; }}"
+            f"QLabel {{ color: {INK}; background: {'#ffedbf' if mine else WHITE}; "
+            f"border: 1px solid {'#9c6d33' if mine else BORDER}; "
+            "border-radius: 5px; padding: 10px 12px; }"
         )
         side = Qt.AlignmentFlag.AlignRight if mine else Qt.AlignmentFlag.AlignLeft
         messages.addWidget(name, alignment=side)
@@ -94,12 +94,15 @@ class ChatMessage(QWidget):
 
     def fit_width(self, viewport_width: int) -> None:
         cap = max(90, min(int(viewport_width * 0.72), viewport_width - 74))
+        self.bubble.ensurePolished()
         metrics = self.bubble.fontMetrics()
         natural = max(
             (metrics.horizontalAdvance(line) for line in self.text.splitlines()), default=0
         )
-        self.bubble.setFixedWidth(min(cap, max(56, natural + 36)))
-        self.content.setMaximumWidth(cap)
+        width = min(cap, max(56, natural + 36))
+        self.bubble.setFixedWidth(width)
+        self.bubble.setFixedHeight(self.bubble.heightForWidth(width))
+        self.content.setFixedWidth(width)
 
 
 class ChatTranscript(QScrollArea):
@@ -109,7 +112,7 @@ class ChatTranscript(QScrollArea):
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet(
-            "QScrollArea { background: #eef2ed; border: 1px solid #d8e3da; border-radius: 10px; }"
+            f"QScrollArea {{background: #fcf6eb; border: 1px solid {BORDER}; border-radius: 5px;}}"
         )
         self._canvas = QWidget()
         self._canvas.setStyleSheet("QWidget { background: transparent; }")

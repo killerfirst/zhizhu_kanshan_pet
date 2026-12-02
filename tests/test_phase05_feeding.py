@@ -323,6 +323,52 @@ def test_answer_surface_presets_send_directly_and_cancel_without_main_window(qt_
         pet.close()
 
 
+def test_conversation_presets_send_once_and_keep_unsubmitted_draft(qt_app, monkeypatch):
+    from kanshan_pet.domain.question import OCRResult, QuestionContext
+    from PySide6.QtWidgets import QPushButton
+    from tests.test_task_feedback import complete_capture, setup_pet
+
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        task_id = question.begin_capture()
+        complete_capture(capture)
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="source"))
+        question.confirm_and_ask(task_id, QuestionContext(source_task_id=task_id, text="q"))
+        knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="首轮回答"))
+        pet._bubble.follow_up_actions.custom_button.click()
+        dialog = pet._follow_up_dialog
+        labels = ("看不懂", "深入解释", "举个例子")
+        presets = {
+            button.text(): button
+            for button in dialog.findChildren(QPushButton)
+            if button.text() in labels
+        }
+        assert set(presets) == set(labels)
+        dialog.editor.setPlainText("我的草稿")
+        presets["举个例子"].click()
+        assert len(knowledge.requests) == 2
+        assert "请结合一个具体例子帮助我理解。" in knowledge.requests[-1][0].text
+        assert question.follow_up_pending
+        assert all(not button.isEnabled() for button in presets.values())
+        presets["看不懂"].click()
+        assert len(knowledge.requests) == 2
+        dialog.cancel_button.click()
+        assert dialog.editor.toPlainText() == "我的草稿"
+        assert all(button.isEnabled() for button in presets.values())
+
+        dialog.editor.clear()
+        presets["深入解释"].click()
+        assert question.follow_up_pending
+        dialog.cancel_button.click()
+        assert not dialog.editor.toPlainText()
+
+        monkeypatch.setattr(question, "ask_follow_up", lambda _task_id, _prompt: False)
+        presets["看不懂"].click()
+        assert not dialog.editor.toPlainText()
+    finally:
+        pet.close()
+
+
 def test_conversation_window_preserves_draft_on_cancel_and_discards_old_session(qt_app):
     from kanshan_pet.domain.question import OCRResult, QuestionContext
     from tests.test_task_feedback import complete_capture, setup_pet

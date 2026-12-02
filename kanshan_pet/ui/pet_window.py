@@ -35,6 +35,7 @@ from .animation_player import AnimationPlayer
 from .answer_card import AnswerCard, answer_card_rect_for_anchor
 from .answer_display import choose_answer_surface
 from .chat_transcript import chat_avatar
+from .desktop_theme import desktop_icon
 from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
@@ -573,11 +574,11 @@ class PetWindow(QWidget):
 
         def send(question: str) -> None:
             if self._feeding is not None and self._feeding.busy:
-                dialog.restore_draft(question)
+                dialog.restore_draft()
                 self._refresh_follow_up_dialog()
                 return
             if not controller.ask_follow_up(task_id, question):
-                dialog.restore_draft(question)
+                dialog.restore_draft()
 
         dialog.send_requested.connect(send)
         dialog.cancel_requested.connect(self._cancel_follow_up)
@@ -950,7 +951,10 @@ class PetWindow(QWidget):
     def start_desktop_ui(self) -> None:
         self._hotkey = WindowsCaptureHotkey(self.begin_desktop_capture)
         QApplication.instance().aboutToQuit.connect(self._hotkey.close)
-        icon = QIcon(self._player.current_pixmap)
+        icon = desktop_icon()
+        if icon.isNull():
+            icon = QIcon(self._player.current_pixmap)
+        QApplication.instance().setWindowIcon(icon)
         if QSystemTrayIcon.isSystemTrayAvailable() and not icon.isNull():
             self._tray = QSystemTrayIcon(icon, self)
             self._tray.setToolTip("看山 · 点击打开主窗口")
@@ -982,23 +986,28 @@ class PetWindow(QWidget):
     def open_main_window(self) -> None:
         if self._closed:
             return
-        if self._main_window is None:
+        opening = self._main_window is None
+        if opening:
             history = getattr(self._app_controller, "history_controller", None)
             window = MainWindow(self, self._player, history)
             self._main_window = window
-            window.setWindowIcon(QIcon(self._player.current_pixmap))
             window.capture_button.setEnabled(self._app_controller is not None)
             window.answer_button.setEnabled(self._current_answer is not None)
             status = self._hotkey.status if self._hotkey is not None else ""
-            window.hotkey_status.setText(f"全局快捷键  {status}" if status else "")
+            window.set_hotkey_status(status)
             area = self.screen().availableGeometry()
-            window.resize(window.size().boundedTo(area.size()))
-            window.move(area.center() - window.rect().center())
+            frame_budget = area.adjusted(8, 32, -8, -8)
+            window.resize(window.size().boundedTo(frame_budget.size()))
+            window.move(frame_budget.center() - window.rect().center())
             self._update_follow_up_button()
         if self._main_window.isMinimized():
             self._main_window.showNormal()
         else:
             self._main_window.show()
+        if opening:
+            frame = self._main_window.frameGeometry()
+            frame.moveCenter(area.center())
+            self._main_window.move(_clamp_to_available(frame.topLeft(), area, frame.size()))
         self._main_window.raise_()
         self._main_window.activateWindow()
 

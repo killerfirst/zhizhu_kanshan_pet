@@ -2,25 +2,28 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from .desktop_theme import WIDGET_STYLE
+from .desktop_theme import UI_ASSETS, WIDGET_STYLE, PixelButton, style_native_caption
 from .idle_preference_picker import IdlePreferencePicker
 from .knowledge_notes_page import KnowledgeNotesPage
 from .outfit_picker import OutfitPicker
 from .screenshot_history_window import ScreenshotHistoryWindow
+from .windows_hotkey import HOTKEY_TEXT
 
 
 class _Portrait(QWidget):
@@ -36,14 +39,14 @@ class _Portrait(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#e3eee2"))
+        painter.setBrush(QColor("#f4e5ca"))
         painter.drawRoundedRect(QRectF(self.rect()), 14, 14)
         painter.translate(self.width() / 2, self.height() / 2)
-        painter.setBrush(QColor("#fffdf1"))
+        painter.setBrush(QColor("#fff9e7"))
         painter.drawEllipse(QPointF(77, -47), 23, 23)
         for color, points in (
-            ("#c8dfce", [(-132, 65), (-54, -39), (33, 65)]),
-            ("#acd1bc", [(-32, 65), (51, -21), (131, 65)]),
+            ("#e1c89d", [(-132, 65), (-54, -39), (33, 65)]),
+            ("#d9b57e", [(-32, 65), (51, -21), (131, 65)]),
         ):
             painter.setBrush(QColor(color))
             painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
@@ -59,7 +62,7 @@ class MainWindow(QWidget):
         self.setWindowTitle("看山 · 桌面助手")
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setStyleSheet(WIDGET_STYLE)
-        self.resize(860, 560)
+        self.resize(780, 457)
         self._pages = QStackedWidget(self)
         self._nav = QButtonGroup(self)
         self._nav.idClicked.connect(self.show_page)
@@ -67,17 +70,10 @@ class MainWindow(QWidget):
 
         sidebar = QFrame(self)
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(176)
+        self._sidebar = sidebar
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(16, 25, 16, 18)
+        side.setContentsMargins(17, 25, 17, 19)
         side.setSpacing(8)
-        name = QLabel("看山", sidebar)
-        name.setProperty("role", "title")
-        side.addWidget(name)
-        caption = QLabel("桌面助手", sidebar)
-        caption.setProperty("role", "muted")
-        side.addWidget(caption)
-        side.addSpacing(22)
         feeding = getattr(getattr(pet, "_app_controller", None), "feeding_controller", None)
         pages = ["首页", "截图历史", "桌宠装扮", "待机设置"]
         if feeding is not None:
@@ -89,30 +85,61 @@ class MainWindow(QWidget):
             self._nav.addButton(button, index)
             side.addWidget(button)
         side.addStretch()
-        hint = QLabel("右键看山可重开窗口", sidebar)
-        hint.setProperty("role", "muted")
-        hint.setWordWrap(True)
-        side.addWidget(hint)
+        divider = QFrame(sidebar)
+        divider.setObjectName("navDivider")
+        divider.setFrameShape(QFrame.Shape.HLine)
+        side.addWidget(divider)
         self.exit_button = QPushButton("退出看山", sidebar)
         self.exit_button.clicked.connect(pet.close)
         side.addWidget(self.exit_button)
 
         home = self._page("截图问答")
-        home.addWidget(_Portrait(player, self), 1)
-        self.capture_button = QPushButton("开始截图", self)
-        self.capture_button.setProperty("role", "primary")
+        home.addStretch(2)
+        self._hero_widget = QWidget(self)
+        self._hero_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._hero = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._hero_widget)
+        self._hero.setContentsMargins(0, 0, 0, 0)
+        self._hero.setSpacing(24)
+        self._hero.addStretch(1)
+        self._home_portrait = QLabel(self._hero_widget)
+        self._home_portrait.setAccessibleName("经典像素看山")
+        self._home_sprite = QPixmap(str(UI_ASSETS / "kanshan-pixel.png"))
+        self._hero.addWidget(self._home_portrait, alignment=Qt.AlignmentFlag.AlignCenter)
+        self._hero_compact: bool | None = None
+        actions = QVBoxLayout()
+        actions.setSpacing(13)
+        self.capture_button = PixelButton("开始截图", self)
+        self.capture_button.setProperty("role", "hero")
         self.capture_button.clicked.connect(lambda: pet.begin_desktop_capture(return_to_main=True))
-        self.answer_button = QPushButton("查看当前回答", self)
-        self.answer_button.clicked.connect(pet._open_current_answer)
-        actions = QHBoxLayout()
         actions.addWidget(self.capture_button)
-        actions.addWidget(self.answer_button)
-        actions.addStretch()
-        home.addLayout(actions)
         self.hotkey_status = QLabel(self)
         self.hotkey_status.setProperty("role", "muted")
         self.hotkey_status.setWordWrap(True)
-        home.addWidget(self.hotkey_status)
+        self.hotkey_status.setMaximumWidth(236)
+        self.hotkey_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        actions.addWidget(self.hotkey_status)
+        self._hotkey_keys = QWidget(self)
+        keys = QHBoxLayout(self._hotkey_keys)
+        keys.setContentsMargins(0, 0, 0, 0)
+        keys.setSpacing(5)
+        for component in HOTKEY_TEXT.split():
+            key = QLabel(component, self._hotkey_keys)
+            key.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            if component != "+":
+                key.setProperty("role", "key")
+            keys.addWidget(key)
+        self._hotkey_keys.setAccessibleName(f"全局快捷键 {HOTKEY_TEXT}")
+        self._hotkey_keys.hide()
+        actions.addWidget(self._hotkey_keys, alignment=Qt.AlignmentFlag.AlignHCenter)
+        actions.addSpacing(5)
+        self.answer_button = QPushButton("查看当前回答", self)
+        self.answer_button.clicked.connect(pet._open_current_answer)
+        actions.addWidget(self.answer_button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self._hero.addLayout(actions)
+        self._hero.setAlignment(actions, Qt.AlignmentFlag.AlignCenter)
+        self._hero.addStretch(1)
+        home.addWidget(self._hero_widget)
+        home.addStretch(4)
         self.conversation_status = QLabel(self)
         self.conversation_status.setWordWrap(True)
         self.conversation_status.setProperty("role", "muted")
@@ -151,6 +178,39 @@ class MainWindow(QWidget):
         layout.setSpacing(0)
         layout.addWidget(sidebar)
         layout.addWidget(self._pages, 1)
+        self._reflow_home()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._reflow_home()
+
+    def _reflow_home(self) -> None:
+        compact = self.width() < 620
+        if compact == self._hero_compact:
+            return
+        self._hero_compact = compact
+        self._sidebar.setFixedWidth(144 if compact else 172)
+        self._hero.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        )
+        self._hero.setSpacing(10 if compact else 24)
+        art_size = QSize(82, 98) if compact else QSize(136, 176)
+        self._home_portrait.setPixmap(
+            self._home_sprite.scaled(
+                art_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
+        )
+
+    def set_hotkey_status(self, status: str) -> None:
+        self.hotkey_status.setText(status)
+        self.hotkey_status.setVisible(bool(status) and status != HOTKEY_TEXT)
+        self._hotkey_keys.setVisible(status == HOTKEY_TEXT)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        style_native_caption(self)
 
     def _page(self, name: str) -> QVBoxLayout:
         page = QWidget(self._pages)
