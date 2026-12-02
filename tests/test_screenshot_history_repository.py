@@ -157,8 +157,8 @@ def test_generated_id_collision_never_overwrites_existing_original(tmp_path, mon
 
 
 def test_startup_removes_unreferenced_png_and_temporary_files(tmp_path):
+    SqliteHistoryRepository(tmp_path).close()
     screenshots = tmp_path / "screenshots"
-    screenshots.mkdir(parents=True)
     orphan = screenshots / ("a" * 32 + ".png")
     temporary = screenshots / ("b" * 32 + ".tmp")
     orphan.write_bytes(b"orphan")

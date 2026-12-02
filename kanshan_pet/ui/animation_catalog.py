@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QRect
@@ -17,6 +18,29 @@ from kanshan_pet.domain.outfit import (
 )
 
 DEFAULT_MANIFEST = Path(__file__).parents[1] / "assets/characters/kanshan/manifest.json"
+
+
+def load_classic_catalog(manifest: Path = DEFAULT_MANIFEST) -> CharacterCatalog:
+    """Load the bundled feeding animations alongside the legacy classic manifest."""
+    catalog = load_catalog(manifest)
+    if manifest.resolve() != DEFAULT_MANIFEST.resolve():
+        return catalog
+    try:
+        entries = json.loads(manifest.with_name("feeding.json").read_text(encoding="utf-8"))
+        if not isinstance(entries, dict):
+            return catalog
+    except (OSError, ValueError):
+        return catalog
+    specs = {}
+    for name in ("feeding_wait", "feeding_thinking", "feeding_celebrate", "chewing"):
+        try:
+            spec = _animation_spec(entries[name], manifest.parent / "animations")
+            if spec.repeat == (name in {"feeding_wait", "feeding_thinking"}):
+                specs[name] = spec
+        except (OSError, KeyError, ValueError, TypeError):
+            # One missing optional GIF should not disable the other valid actions.
+            continue
+    return replace(catalog, animations=catalog.animations | specs)
 
 
 def _animation_spec(raw: dict, animations_dir: Path) -> AnimationSpec:
@@ -34,6 +58,8 @@ def _animation_spec(raw: dict, animations_dir: Path) -> AnimationSpec:
         raise ValueError(f"invalid animation path: {filename}")
     if not path.is_file():
         raise ValueError(f"missing animation file: {filename}")
+    if path.stat().st_size == 0:
+        raise ValueError(f"素材待替换：{filename}")
     reader = QImageReader(str(path))
     if not reader.canRead() or bytes(reader.format()).lower() != b"gif" or reader.imageCount() < 1:
         raise ValueError(f"invalid animation file: {filename}")
@@ -104,7 +130,11 @@ def load_catalog(
         raise ValueError("invalid animation path: linked directory")
     entries = raw.get("animations")
     required = CORE_STATES
-    optional = OPTIONAL_STATES if version == 2 else OPTIONAL_STATES - {"feeding_wait", "chewing"}
+    optional = (
+        OPTIONAL_STATES
+        if version == 2
+        else OPTIONAL_STATES - {"feeding_wait", "feeding_thinking", "chewing", "feeding_celebrate"}
+    )
     if not isinstance(entries, dict):
         raise ValueError("invalid animations mapping")
     missing = required - set(entries)
@@ -119,14 +149,15 @@ def load_catalog(
         or not animations["idle"].repeat
         or not animations["dragging"].repeat
         or any(
-            not animations[name].repeat for name in ("reading", "thinking") if name in animations
+            not animations[name].repeat
+            for name in ("reading", "thinking", "feeding_wait", "feeding_thinking")
+            if name in animations
         )
         or any(
             animations[name].repeat
-            for name in ("answering", "error", "chewing")
+            for name in ("answering", "error", "chewing", "feeding_celebrate")
             if name in animations
         )
-        or ("feeding_wait" in animations and not animations["feeding_wait"].repeat)
     ):
         raise ValueError("invalid action repeat policy")
     raw_variants = raw.get("variants", {})

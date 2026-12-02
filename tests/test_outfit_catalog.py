@@ -20,10 +20,19 @@ def make_outfit(tmp_path: Path, *, full: bool = False) -> Path:
     entries = {name: original["animations"][name] for name in names}
     if full:
         entries["feeding_wait"] = dict(entries["idle"])
+        entries["feeding_thinking"] = dict(entries["thinking"])
         entries["chewing"] = dict(entries["clicked"])
+        entries["feeding_celebrate"] = dict(entries["answering"])
     for name in {entry["file"] for entry in entries.values()}:
         shutil.copyfile(source / "animations" / name, animations / name)
-    original.update(schema_version=2, display_name="冬装", animations=entries)
+    original.update(
+        schema_version=2,
+        display_name="冬装",
+        animations=entries,
+        variants={},
+        idle_actions=[],
+        idle_action_interval_ms=0,
+    )
     manifest = root / "manifest.json"
     manifest.write_text(json.dumps(original), encoding="utf-8")
     return manifest
@@ -66,7 +75,9 @@ def test_v2_minimal_and_full_pack_load(tmp_path, full):
             "answering",
             "error",
             "feeding_wait",
+            "feeding_thinking",
             "chewing",
+            "feeding_celebrate",
         }
         if full
         else {"idle", "clicked", "dragging"}
@@ -77,8 +88,10 @@ def test_v2_minimal_and_full_pack_load(tmp_path, full):
     )
     if full:
         assert catalog.animations["feeding_wait"].repeat is True
+        assert catalog.animations["feeding_thinking"].repeat is True
         assert catalog.animations["chewing"].repeat is False
         assert catalog.animations["chewing"].max_duration_ms > 0
+        assert catalog.animations["feeding_celebrate"].repeat is False
 
 
 @pytest.mark.parametrize(
@@ -135,13 +148,15 @@ def test_v2_rejects_non_gif_bytes_with_gif_extension(tmp_path):
         load_catalog(manifest)
 
 
-@pytest.mark.parametrize("state", ["feeding_wait", "chewing"])
+@pytest.mark.parametrize(
+    "state", ["feeding_wait", "feeding_thinking", "chewing", "feeding_celebrate"]
+)
 def test_v2_rejects_wrong_feeding_repeat_policy(tmp_path, state):
     manifest = make_outfit(tmp_path, full=True)
     change_manifest(
         manifest,
         lambda raw: raw["animations"][state].update(
-            repeat=state == "chewing", max_duration_ms=1000
+            repeat=state not in {"feeding_wait", "feeding_thinking"}, max_duration_ms=1000
         ),
     )
     with pytest.raises(ValueError, match="repeat"):

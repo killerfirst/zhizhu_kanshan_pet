@@ -11,13 +11,27 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unicodedata import normalize
 
 from PySide6.QtGui import QImage
 
-from kanshan_pet.domain.history import ScreenshotHistoryItem, ScreenshotId
+from kanshan_pet.domain.conversation import note_source_digest, note_text
+from kanshan_pet.domain.history import (
+    KnowledgeNote,
+    QuestionTurn,
+    ScreenshotHistoryItem,
+    ScreenshotId,
+)
 
 logger = logging.getLogger(__name__)
 RETENTION = timedelta(days=90)
+MANAGED_IMAGE = re.compile(r"[0-9a-f]{32}\.(png|tmp|delete)")
+
+
+def _search_tokens(text: str) -> str:
+    # SQLite's unicode61 treats consecutive Han characters as one word. Give
+    # each searchable character its own token so MATCH phrases also find 短词.
+    return " ".join(f"u{ord(c):x}" for c in normalize("NFKC", text).casefold() if c.isalnum())
 
 
 class SqliteHistoryRepository:
@@ -32,21 +46,81 @@ class SqliteHistoryRepository:
         self._connection = sqlite3.connect(self._data_dir / "history.sqlite3")
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
-            self._connection.execute(
-                """CREATE TABLE IF NOT EXISTS screenshots (
+            self._migrate()
+            self._recover_files()
+            self._prune_expired()
+        except Exception:
+            self._connection.close()
+            raise
+
+    def _migrate(self) -> None:
+        connection = self._connection
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1):
+                raise sqlite3.DatabaseError("不支持的历史数据库版本")
+            if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise sqlite3.DatabaseError("历史数据库完整性检查失败")
+            if version == 0:
+                has_screenshots = connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'screenshots'"
+                ).fetchone()
+                if not has_screenshots and any(
+                    MANAGED_IMAGE.fullmatch(path.name) for path in self._screenshots_dir.iterdir()
+                ):
+                    raise sqlite3.DatabaseError("历史数据库缺少截图记录，已保留原图")
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS screenshots (
                     id TEXT PRIMARY KEY,
                     created_at TEXT NOT NULL,
                     relative_path TEXT NOT NULL UNIQUE,
                     width INTEGER NOT NULL CHECK(width > 0),
                     height INTEGER NOT NULL CHECK(height > 0)
                 )"""
-            )
-            self._connection.commit()
-            self._recover_files()
-            self._prune_expired()
-        except Exception:
-            self._connection.close()
-            raise
+                )
+                connection.execute("""
+                    CREATE TABLE question_turns (
+                        id INTEGER PRIMARY KEY,
+                        screenshot_id TEXT NOT NULL REFERENCES screenshots(id) ON DELETE CASCADE,
+                        question TEXT NOT NULL, answer TEXT NOT NULL,
+                        material TEXT NOT NULL, intent TEXT NOT NULL
+                    )
+                """)
+                connection.execute(
+                    "CREATE INDEX turns_by_screenshot ON question_turns(screenshot_id, id)"
+                )
+                connection.execute("""
+                    CREATE VIRTUAL TABLE question_search
+                    USING fts5(question, answer, material, intent)
+                """)
+                connection.execute("""
+                    CREATE TRIGGER delete_question_search AFTER DELETE ON question_turns BEGIN
+                        DELETE FROM question_search WHERE rowid = OLD.id;
+                    END
+                """)
+                connection.execute("""
+                    CREATE TABLE notes (
+                        id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
+                        text TEXT NOT NULL CHECK(length(text) > 0),
+                        source_digest TEXT NOT NULL UNIQUE
+                    )
+                """)
+                connection.execute("PRAGMA user_version = 1")
+            # Validate the current schema before recovery may touch the original files.
+            for query in (
+                "SELECT id, created_at, relative_path, width, height FROM screenshots LIMIT 0",
+                "SELECT screenshot_id, question, answer, material, intent "
+                "FROM question_turns LIMIT 0",
+                "SELECT question, answer, material, intent FROM question_search LIMIT 0",
+                "SELECT id, created_at, text, source_digest FROM notes LIMIT 0",
+            ):
+                connection.execute(query)
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' "
+                "AND name = 'delete_question_search'"
+            ).fetchone():
+                raise sqlite3.DatabaseError("历史数据库缺少索引清理规则")
 
     def _check_thread(self) -> None:
         if threading.get_ident() != self._owner_thread:
@@ -77,6 +151,8 @@ class SqliteHistoryRepository:
             row[0] for row in self._connection.execute("SELECT relative_path FROM screenshots")
         }
         for path in self._screenshots_dir.iterdir():
+            if not MANAGED_IMAGE.fullmatch(path.name):
+                continue
             if path.name.endswith(".tmp"):
                 path.unlink(missing_ok=True)
             elif path.name.endswith(".delete"):
@@ -89,12 +165,17 @@ class SqliteHistoryRepository:
             elif path.suffix.lower() == ".png" and f"screenshots/{path.name}" not in referenced:
                 path.unlink(missing_ok=True)
 
-    def save_screenshot(self, image: QImage, captured_at: datetime | None = None) -> ScreenshotId:
+    def save_screenshot(
+        self,
+        image: QImage,
+        captured_at: datetime | None = None,
+        screenshot_id: ScreenshotId | None = None,
+    ) -> ScreenshotId:
         self._check_thread()
         if image.isNull():
             raise ValueError("cannot save a null screenshot")
         self._prune_expired()
-        screenshot_id = ScreenshotId(uuid.uuid4().hex)
+        screenshot_id = screenshot_id or ScreenshotId(uuid.uuid4().hex)
         relative_path = f"screenshots/{screenshot_id.value}.png"
         destination = self._image_path(relative_path)
         temporary = destination.with_suffix(".tmp")
@@ -134,22 +215,121 @@ class SqliteHistoryRepository:
             raise
         return screenshot_id
 
-    def list_screenshots(self, limit: int = 100) -> tuple[ScreenshotHistoryItem, ...]:
+    def list_screenshots(
+        self, limit: int = 100, query: str = ""
+    ) -> tuple[ScreenshotHistoryItem, ...]:
         self._check_thread()
         if limit <= 0:
             return ()
         self._prune_expired()
+        where = ""
+        params: tuple = (limit,)
+        if query.strip():
+            tokens = _search_tokens(query)
+            if not tokens:
+                return ()
+            where = """
+                WHERE id IN (
+                    SELECT screenshot_id FROM question_search
+                    JOIN question_turns ON question_turns.id = question_search.rowid
+                    WHERE question_search MATCH ?
+                )
+            """
+            params = (f'"{tokens}"', limit)
         rows = self._connection.execute(
-            "SELECT id, created_at, relative_path, width, height FROM screenshots "
-            "ORDER BY created_at DESC, id DESC LIMIT ?",
-            (limit,),
+            f"""
+            SELECT id, created_at, relative_path, width, height,
+                coalesce((
+                    SELECT substr(
+                        coalesce(nullif(question, ''), nullif(intent, ''), material), 1, 65
+                    )
+                    FROM question_turns WHERE screenshot_id = screenshots.id ORDER BY id LIMIT 1
+                ), ''),
+                (SELECT count(*) FROM question_turns WHERE screenshot_id = screenshots.id)
+            FROM screenshots {where}
+            ORDER BY created_at DESC, id DESC LIMIT ?
+            """,
+            params,
         ).fetchall()
-        return tuple(
-            ScreenshotHistoryItem(
-                ScreenshotId(row[0]), datetime.fromisoformat(row[1]), row[2], row[3], row[4]
+        has_notes = self._connection.execute("SELECT 1 FROM notes LIMIT 1").fetchone() is not None
+        items = []
+        for row in rows:
+            screenshot_id = ScreenshotId(row[0])
+            fed = False
+            if has_notes and row[-1]:
+                turns = self._read_turns(screenshot_id)
+                fed = bool(turns) and self.has_note(
+                    note_source_digest(screenshot_id, note_text(turns))
+                )
+            items.append(
+                ScreenshotHistoryItem(
+                    screenshot_id, datetime.fromisoformat(row[1]), *row[2:], fed=fed
+                )
             )
-            for row in rows
+        return tuple(items)
+
+    def save_turn(self, screenshot_id: ScreenshotId, turn: QuestionTurn) -> None:
+        self._check_thread()
+        self._prune_expired()
+        fields = (turn.question, turn.answer, turn.material, turn.intent)
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT INTO question_turns(screenshot_id, question, answer, material, intent) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (screenshot_id.value, *fields),
+            )
+            self._connection.execute(
+                "INSERT INTO question_search(rowid, question, answer, material, intent) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (cursor.lastrowid, *map(_search_tokens, fields)),
+            )
+
+    def load_turns(self, screenshot_id: ScreenshotId) -> tuple[QuestionTurn, ...]:
+        self._check_thread()
+        self._prune_expired()
+        return self._read_turns(screenshot_id)
+
+    def _read_turns(self, screenshot_id: ScreenshotId) -> tuple[QuestionTurn, ...]:
+        return tuple(
+            QuestionTurn(*row)
+            for row in self._connection.execute(
+                "SELECT question, answer, material, intent FROM question_turns "
+                "WHERE screenshot_id = ? ORDER BY id",
+                (screenshot_id.value,),
+            )
         )
+
+    def has_note(self, source_digest: str) -> bool:
+        self._check_thread()
+        return (
+            self._connection.execute(
+                "SELECT 1 FROM notes WHERE source_digest = ?", (source_digest,)
+            ).fetchone()
+            is not None
+        )
+
+    def save_note(self, note_id: str, text: str, source_digest: str) -> None:
+        self._check_thread()
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO notes VALUES (?, ?, ?, ?)",
+                (note_id, self._now().isoformat(), text, source_digest),
+            )
+
+    def list_notes(self) -> tuple[KnowledgeNote, ...]:
+        self._check_thread()
+        return tuple(
+            KnowledgeNote(row[0], datetime.fromisoformat(row[1]), row[2])
+            for row in self._connection.execute(
+                "SELECT id, created_at, text FROM notes ORDER BY created_at DESC, id DESC"
+            )
+        )
+
+    def delete_note(self, note_id: str) -> bool:
+        self._check_thread()
+        with self._connection:
+            cursor = self._connection.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        return cursor.rowcount == 1
 
     def load_original(self, screenshot_id: ScreenshotId) -> QImage | None:
         self._check_thread()

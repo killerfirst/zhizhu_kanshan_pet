@@ -46,3 +46,5 @@
 - 偏好序号依赖当前包 `variants["idle"]` 的顺序，作者重排变体可能改变选中画面；若要稳定 ID，须另行批准 manifest 契约变更。
 - 存储仅支持当前单进程单写者；若未来引入设置子进程或并发写者，须另行设计一致性策略。
 - `.scratch/` 被 `.gitignore` 忽略，任务 SPEC/REUSE/PLAN/HANDOFF 和探针当前仅在工作区。
+
+2026-12-02，用户再次确认新版经典装扮随机待机、点击及功能动画优先级的人工验收通过。新的调度契约和验证范围见 [动画状态](../design/ANIMATION-STATES.md) 与 [Phase 05 验收记录](phase05-history-and-feeding.md)。上文实测性能数据属于原有版本，不作为新版动画性能数据。

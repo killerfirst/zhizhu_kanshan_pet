@@ -2,6 +2,7 @@
 
 import shutil
 from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -127,19 +128,35 @@ def test_click_feedback_returns_to_idle(window, qt_app):
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
     qt_app.processEvents()
     assert player.active_name == "clicked"
-    assert finished.wait(2000)
+    assert finished.wait(5500)
     qt_app.processEvents()
     assert player.active_name == "idle"
 
 
 def test_repeated_clicks_reuse_movie_objects(window, qt_app):
     player = window.findChild(AnimationPlayer)
-    for _ in range(3):
-        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+    movies = {}
+    selections = []
+    for _ in range(14):
+        region = window.mask()
+        point = next(
+            QPoint(x, y)
+            for y in range(20, 110)
+            for x in range(20, 110)
+            if region.contains(QPoint(x, y))
+        )
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+        assert player.active_name == "clicked"
+        movie = player.active_movie
+        filename = movie.fileName()
+        assert movies.setdefault(filename, movie) is movie
+        selections.append(filename)
     qt_app.processEvents()
     assert player.active_name == "clicked"
-    assert len(player._movies) == 2
-    assert QSignalSpy(player.finished).wait(2000)
+    assert len(set(selections[:7])) == len(set(selections[7:])) == 7
+    assert all(a != b for a, b in zip(selections, selections[1:], strict=False))
+    assert len(player._movies) == 8
+    assert QSignalSpy(player.finished).wait(5500)
     assert player.active_name == "idle"
 
 
@@ -336,7 +353,7 @@ def test_task_action_uses_current_controller_even_before_review_panel(qt_app, mo
         pet.close()
 
 
-def test_click_and_drag_restore_latest_task_action(qt_app, monkeypatch):
+def test_click_and_drag_do_not_interrupt_task_action(qt_app, monkeypatch):
     import kanshan_pet.ui.pet_window as pet_module
 
     catalog = load_catalog()
@@ -359,11 +376,10 @@ def test_click_and_drag_restore_latest_task_action(qt_app, monkeypatch):
     try:
         controller.begin_capture()
         controller.change(TaskState.OCR_PENDING)
-        finished = QSignalSpy(pet._player.finished)
         QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
-        assert pet._player.active_name == "clicked"
+        assert pet._player.active_name == "reading"
+        assert not pet._idle_action_timer.isActive()
         controller.change(TaskState.ASK_PENDING)
-        assert finished.wait(2000)
         assert pet._player.active_name == "thinking"
         center = QPoint(64, 64)
         send_mouse(
@@ -382,7 +398,7 @@ def test_click_and_drag_restore_latest_task_action(qt_app, monkeypatch):
             Qt.MouseButton.NoButton,
             Qt.MouseButton.LeftButton,
         )
-        assert pet._player.active_name == "dragging"
+        assert pet._player.active_name == "thinking"
         send_mouse(
             pet,
             QEvent.Type.MouseButtonRelease,
@@ -461,7 +477,7 @@ def test_lost_mouse_grab_restores_current_task_action(qt_app, monkeypatch):
             Qt.MouseButton.NoButton,
             Qt.MouseButton.LeftButton,
         )
-        assert pet._player.active_name == "dragging"
+        assert pet._player.active_name == "thinking"
         QApplication.sendEvent(pet, QEvent(QEvent.Type.UngrabMouse))
         assert pet._player.active_name == "thinking"
     finally:
@@ -498,7 +514,7 @@ def test_optional_terminal_reaction_finishes_to_idle(qt_app, monkeypatch, termin
         clicked = QSignalSpy(pet._player.finished)
         QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=center)
         assert pet._player.active_name == "clicked"
-        assert clicked.wait(2000)
+        assert clicked.wait(5500)
         assert pet._player.active_name == "idle"
 
         send_mouse(
@@ -531,7 +547,7 @@ def test_optional_terminal_reaction_finishes_to_idle(qt_app, monkeypatch, termin
         pet.close()
 
 
-def test_terminal_reaction_waits_for_click_then_plays_once(qt_app, monkeypatch):
+def test_task_preempts_click_and_terminal_reaction_plays_once(qt_app, monkeypatch):
     import kanshan_pet.ui.pet_window as pet_module
 
     catalog = load_catalog()
@@ -548,17 +564,20 @@ def test_terminal_reaction_waits_for_click_then_plays_once(qt_app, monkeypatch):
     pet.show()
     qt_app.processEvents()
     try:
-        controller.begin_capture()
         center = QPoint(64, 64)
-        clicked = QSignalSpy(pet._player.finished)
         QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=center)
         assert pet._player.active_name == "clicked"
+        controller.begin_capture()
+        assert pet._player.active_name == "idle"
+        controller.change(TaskState.OCR_PENDING)
+        assert pet._player.active_name == "reading"
         controller.change(TaskState.ANSWER_READY)
-        assert pet._player.active_name == "clicked"
-        assert clicked.wait(2000)
+        assert pet._player.active_name == "answering"
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=center)
         assert pet._player.active_name == "answering"
         assert QSignalSpy(pet._player.finished).wait(2000)
         assert pet._player.active_name == "idle"
+        assert pet._idle_action_timer.isActive()
     finally:
         pet.close()
 
@@ -981,10 +1000,12 @@ def test_click_uses_registered_variant_without_changing_window_code(qt_app, monk
     player = pet.findChild(AnimationPlayer)
     try:
         QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
-        assert player.active_movie.fileName().endswith("clicked.gif")
+        first = player.active_movie.fileName()
         assert QSignalSpy(player.finished).wait(2000)
         QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
-        assert player.active_movie.fileName().endswith("clicked_alt.gif")
+        second = player.active_movie.fileName()
+        assert first != second
+        assert {Path(first).name, Path(second).name} == {"clicked.gif", "clicked_alt.gif"}
     finally:
         pet.close()
 

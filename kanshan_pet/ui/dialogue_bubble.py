@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 from .bubble_geometry import bubble_rect_for_anchor
 from .desktop_theme import BORDER, PINE, WHITE, WIDGET_STYLE
 from .dialogue_text import graphemes, paginate_text, typing_interval_ms, wrapped_lines
+from .follow_up_actions import FollowUpActions
 
 
 class DialogueBubble(QWidget):
@@ -35,6 +36,7 @@ class DialogueBubble(QWidget):
         self._next.clicked.connect(self._next_page)
         self._close = QPushButton("关闭", self)
         self._close.clicked.connect(self.dismiss)
+        self.follow_up_actions = FollowUpActions(self)
         buttons = QHBoxLayout()
         buttons.addStretch()
         buttons.addWidget(self._next)
@@ -43,6 +45,7 @@ class DialogueBubble(QWidget):
         layout.setContentsMargins(15, 15, 15, 19)
         layout.setSpacing(6)
         layout.addWidget(self._label)
+        layout.addWidget(self.follow_up_actions)
         layout.addLayout(buttons)
         self._typing_timer = QTimer(self)
         self._typing_timer.timeout.connect(self._type_one)
@@ -75,6 +78,9 @@ class DialogueBubble(QWidget):
         *,
         kind: Literal["interaction", "answer", "feedback", "status"] = "interaction",
         task_id: str | None = None,
+        follow_up_available: bool = False,
+        follow_up_pending: bool = False,
+        follow_up_message: str = "",
     ) -> None:
         current_kind = self.message_kind
         if kind not in ("interaction", "answer", "feedback", "status"):
@@ -90,10 +96,22 @@ class DialogueBubble(QWidget):
         self._kind = kind
         self._task_id = task_id
         metrics = self._label.fontMetrics()
-        self._body_width, self._pages = self._layout_pages(text, self._available, kind=kind)
+        show_actions = kind in {"answer", "status"} and (
+            follow_up_available or follow_up_pending or bool(follow_up_message)
+        )
+        self.follow_up_actions.configure(
+            follow_up_available, pending=follow_up_pending, message=follow_up_message
+        )
+        self.follow_up_actions.setVisible(show_actions)
+        self._body_width, self._pages = self._layout_pages(
+            text, self._available, kind=kind, follow_up=show_actions
+        )
         self._page_index = 0
         max_lines = max(len(wrapped_lines(page, metrics, self._body_width)) for page in self._pages)
-        shell_height = min(self._available.height(), 70 + max_lines * metrics.lineSpacing())
+        action_height = self.follow_up_actions.sizeHint().height() + 6 if show_actions else 0
+        shell_height = min(
+            self._available.height(), 70 + action_height + max_lines * metrics.lineSpacing()
+        )
         self.setFixedSize(min(self._available.width(), self._body_width + 30), shell_height)
         self._label.setFixedWidth(max(1, self.width() - 30))
         self._label.setFixedHeight(max_lines * metrics.lineSpacing())
@@ -101,7 +119,9 @@ class DialogueBubble(QWidget):
         self._place()
         self.show()
 
-    def fits_answer_on_one_page(self, text: str, available: QRect) -> bool:
+    def fits_answer_on_one_page(
+        self, text: str, available: QRect, *, follow_up: bool = False
+    ) -> bool:
         """Measure with the exact pagination used by show_message, without showing it."""
         if (
             not text.strip()
@@ -109,7 +129,7 @@ class DialogueBubble(QWidget):
             or available.height() < 70 + self._label.fontMetrics().lineSpacing()
         ):
             return False
-        _, pages = self._layout_pages(text, available, kind="answer")
+        _, pages = self._layout_pages(text, available, kind="answer", follow_up=follow_up)
         return len(pages) == 1
 
     def _layout_pages(
@@ -118,13 +138,17 @@ class DialogueBubble(QWidget):
         available: QRect,
         *,
         kind: Literal["interaction", "answer", "feedback", "status"],
+        follow_up: bool = False,
     ) -> tuple[int, tuple[str, ...]]:
         metrics = self._label.fontMetrics()
         width_limit = max(1, min(360, available.width() - 34))
         longest = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=0)
-        body_width = min(width_limit, max(min(140, width_limit), longest))
+        body_width = min(width_limit, max(min(300 if follow_up else 140, width_limit), longest))
         max_lines = 10 if kind == "answer" else 4
-        line_limit = max(1, min(max_lines, (available.height() - 70) // metrics.lineSpacing()))
+        reserved = 170 if follow_up else 70
+        line_limit = max(
+            1, min(max_lines, (available.height() - reserved) // metrics.lineSpacing())
+        )
         return body_width, paginate_text(text, metrics, body_width, line_limit)
 
     def reposition(self, anchor_rect: QRect, available: QRect) -> None:
@@ -138,6 +162,7 @@ class DialogueBubble(QWidget):
         self._typing_timer.stop()
         self._hide_timer.stop()
         self._task_id = None
+        self.follow_up_actions.hide()
         self.hide()
 
     def dismiss_task(self, task_id: str) -> bool:

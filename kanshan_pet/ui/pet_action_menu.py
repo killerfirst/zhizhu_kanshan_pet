@@ -19,7 +19,7 @@ def _clamp(position: QPoint, area, size) -> QPoint:
 class PetActionMenu(QWidget):
     action_triggered = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, notes_available: bool = False) -> None:
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("petActionMenu")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -28,7 +28,10 @@ class PetActionMenu(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(3)
         self._buttons_by_label = {}
-        for label in ("截图识别", "打开主窗口"):
+        labels = ["截图识别", "打开主窗口"]
+        if notes_available:
+            labels.append("知识笔记")
+        for label in labels:
             button = QPushButton(label, self)
             button.clicked.connect(lambda _checked=False, action=label: self._trigger(action))
             layout.addWidget(button)

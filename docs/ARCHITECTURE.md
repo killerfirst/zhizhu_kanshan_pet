@@ -21,7 +21,7 @@
 - 将应用组织为桌面客户端 + FastAPI 知识服务两个职责边界。客户端通过 httpx 请求本项目服务，不直连知乎。服务端凭据和第三方协议由后端适配器持有。
 - 知识服务只接收用户明确确认后的纯文本任务上下文（任务标签、结构化 OCR 材料、可选补充问题）；不传截图原图；材料受长度上限约束；服务端不持久化、不在日志记录正文。用户确认前不发生网络请求。
 - 初版串行处理一个 OCR 请求及一个问答请求；新任务开始时旧任务取消/失效，结果必须携带任务 ID，过期结果不得更新当前 UI。
-- 历史方向为 SQLite + FTS5；本地完整截图历史已实现并通过 Windows 人工验收，保留 90 天并自动清理。存储契约见 `.scratch/screenshot-history/SPEC.md`，交付证据见 `docs/reports/screenshot-history.md`。问答字段和全文检索仍是后续扩展。
+- 历史方向为 SQLite + FTS5；本地完整截图历史已实现并通过 Windows 人工验收，保留 90 天并自动清理。存储契约见 `.scratch/screenshot-history/SPEC.md`，交付证据见 `docs/reports/screenshot-history.md`。Phase 05 已完成关联问答字段及 FTS5 中文全文检索，具体契约见下文同截图追问、历史检索与投喂。
 - 桌宠动画/装扮采用数据驱动契约：一套装扮 = 一个目录 + manifest + GIF；同一套装扮内解析全部逻辑状态；新增装扮不要求新代码；禁止跨装扮取动画。
 
 ### 未确认/不得当作既定事实
@@ -44,7 +44,7 @@
 
 目标是把“主动截图 → 本地识别 → 用户审阅 → 获得回答 → 可选保存”的职责、数据边界、异步行为和关闭路径定义清楚。桌宠独立互动不依赖网络或 OCR 成功。
 
-本阶段不设计登录/账号、个人知识库、收藏、自动截图、后台截图、远程存储、正式安装器、完整聊天工作台、图片输入或视觉模型。允许后续 Phase 05 设计**同一截图上下文**的有限追问；动画状态库在 Phase 03.5 定义契约、Phase 04 做装扮扩展。未明确的 UI 表现由后续产品设计决定。
+本阶段不设计登录/账号、个人知识库、收藏、自动截图、后台截图、远程存储、正式安装器、完整聊天工作台、图片输入或视觉模型。允许后续 Phase 05 设计**同一截图上下文**的连续追问（具体次数与交互以 Phase 05 约定为准）；动画状态库在 Phase 03.5 定义契约、Phase 04 做装扮扩展。未明确的 UI 表现由后续产品设计决定。
 
 ## 4. 模块边界与依赖方向
 
@@ -89,12 +89,13 @@ flowchart LR
 | `ImageFrame` | `QImage`（进程内） | 有效、非空、具有捕获时的屏幕坐标元数据；不序列化到知识服务 |
 | `OCRItem` | `text: str`, `score: float`（RapidOCR 的逐行真实分数） | 分数范围按引擎契约校验；它是模型分数，不是识别正确率，不得伪造或单独作为自动确认依据 |
 | `OCRResult` | `text: str`, `items: tuple[OCRItem,...]`, `structured_text: str = ""`, `task_id` | `text` 保持现有阅读顺序全文；有识别项时逐项保留真实分数；`structured_text` 是 Worker 基于 RapidOCR 框/行生成的版式增强文本，缺失/异常时回退 `text`；空结果返回空文本/空项 |
-| `QuestionContext` | `text: str`, `source_task_id: TaskId` | V1 仍只有 `text` 与 `source_task_id`；`text` 由 UI 组装为“任务 + 结构化材料 + 补充问题”，请求体仍为 `{request_id, question}`；不新增外部字段 |
+| `QuestionContext` | `text`, `source_task_id`, `material`, `intent`, `question` | 后三个字段用于本地历史。`text` 是用户审阅确认的请求正文，HTTP 只发送 `{request_id, question}` |
 | `AnimationState` | `idle / clicked / dragging / reading / thinking / answering / error` | 逻辑动画状态；`TaskState` 映射到它；缺可选状态时用**当前装扮 idle**，禁止跨装扮 |
 | `OutfitManifest` | `display_size`, `animations`（核心必选 + 可选状态）, `variants`, `idle_actions`, `preview` | 一套装扮的动画清单；核心必选 `idle/clicked/dragging`；文件必须在当前装扮目录内；路径/尺寸校验 |
 | `PetPreferences` | `active_outfit`, `idle_variant`, `idle_actions_enabled` | 本地 JSON 偏好；原子写；损坏可恢复；不含密钥/截图/识别内容 |
 | `Answer` | `task_id: TaskId`, `text: str` | 文本去除首尾空白且非空；携带任务 ID 供客户端校验 |
-| `HistoryEntry` | `id`, `created_at`, `thumbnail`, `question`, `answer` | Phase 04.5 增加派生缩略图路径；Phase 05.2 增加问答字段；持久化字段与保留策略待产品批准；不得默认永久保存 |
+| `ScreenshotHistoryItem` / `QuestionTurn` | 截图 ID、时间、相对路径和尺寸；按轮次关联已确认的识别文本、意图、问题和回答 | 保留 90 天，随截图删除或到期清理同步删除问答及 FTS5 索引 |
+| `KnowledgeNote` | 独立 ID、保存时间、生成正文 | 库中另存查重摘要，按条手动删除，独立于历史截图保留 |
 | `KnowledgeError` | `code`, `message`, `retryable` | 对 UI 隐去服务端密钥、堆栈和供应商内部响应 |
 
 ## 6. 核心类职责与公共接口（提案）
@@ -128,12 +129,18 @@ Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户�
 ### 本地截图历史与可扩展菜单（已实现并通过 Windows 人工验收）
 
 - 范围为本地保存用户主动框选的完整原图、菜单打开历史列表、查看单张原图和删除单条记录；成功截图后立即保存，OCR 失败不取消归档；现有框选取消流程不变。“清空全部”不在范围内。
-- 原图作为客户端本地 PNG 文件保存在 `QStandardPaths.AppLocalDataLocation/screenshots/`，SQLite 只保存 ID、时间、相对文件路径及必要图像元数据；90 天后自动清理图片和元数据。图片不上传网络。
+- 原图作为客户端本地 PNG 文件保存在 `QStandardPaths.AppLocalDataLocation/screenshots/`。SQLite 保存图片元数据及问答历史，90 天后自动清理。图片不上传网络。
 - 数据访问由应用层协调，UI 不直接读写 SQLite 或图片文件。既有唯一写入边界 `HistoryRepository` 管理截图元数据和对应原图；删除操作保持两者一致，失败明确呈现，避免静默制造孤立历史记录。
 - 图片/数据库 I/O 不阻塞 GUI。`AppController` 持有 `HistoryController`，后者管理单一历史工作线程及其 Repository；请求/结果经 Qt 信号返回 GUI 线程，并由应用退出流程有界关闭。
 - 04.4 的统一入口接收主窗口、右键、首次引导和 Win32 快捷键的主动事件。打开选区时收起主窗口和旧任务提示，选区自身提供操作引导。工作线程、OCR IPC 和请求协议沿用既有契约。
 - 04.5 在历史线程通过现有 Repository 读取原图，逐张下采样为 `QImage`，GUI 收到信号后显示。离开历史页时释放列表中的内存缩略图，再次浏览时从有效原图生成。原图删除与 90 天过期由现有 Repository 执行。
-- 问答历史的字段、写入和保留规则见 Roadmap 05.2。
+
+### 同截图追问、历史检索与投喂（Phase 05，已实现并获用户人工验收确认）
+
+- `QuestionController` 保留截图流程 ID 和首轮确认文本，完成的问答轮次不设应用上限。每次追问及失败后的重发分配独立请求 UUID。到达的回答先校验当前请求，再写入获得回答的轮次。气泡与回答卡片中的预设点击是用户主动发送动作；自定义追问窗口增量展示完整本地对话，提供实际外发文本预览，并保持单请求等待与取消。现有单次 4000 字符边界不变：长会话请求优先选择首轮确认文本和最近的完整问答轮次，必要时截断正文并标记未发送的较早轮次，知识笔记同样受长度边界约束。取消或失败恢复上一条回答，重新截图会结束旧会话。
+- `FeedingThumbnail` 通过 120 ms 单次定时器与系统拖动距离判定手势；在同一原生 QDrag 中仅携带原有本地截图 ID，以像素饼干 pixmap 替代缩略图。独立的输入透明星星动画窗口仅在拖放期间运行，结束、取消或失败后释放；不能更新装饰动画时，平台原生饼干拖动图仍随鼠标显示。
+- `SqliteHistoryRepository` 在现有历史线程中以事务迁移未编号的旧库到版本 1。新写入的问答和索引在同一事务中提交，删除截图时通过外键级联及删除触发器一起清理。检索先做 NFKC、大小写折叠，再对字母和数字按字符建立 FTS5 连续匹配，支持汉字短词与连续句子。迁移或完整性检查失败时保留现存原图。
+- `FeedingController` 复用历史线程与现有 `KnowledgeClient`。有效松手即用户主动发送，投喂读取有效问答、计算既有摘要查重；无对应笔记时直接发起 `POST /v1/answers`，不打开重复确认窗。命中已存笔记时不发外部请求或重复保存，播放已学过反馈。历史查询在数据库所有者线程使用相同摘要判定当前对话版本是否已投喂，保存/删除笔记及新增问答后刷新列表，不改变数据库格式。控制器拥有一个不阻塞事件循环的精确定时器：成功结果在发送至少 2000 ms 后才进入保存，慢请求无需额外等待；取消、失败和退出停止定时器并作废结果。笔记只保存模型生成结果、ID、时间和查重摘要，自动保存成功后由桌宠播放约 1800 ms 庆祝反馈。已提交到历史线程的本地事务会完成后再关闭数据库。
 
 ### 桌宠边缘吸附与对话展示增补（设计已批准，当前参数与验收状态见交付报告）
 
@@ -218,7 +225,7 @@ sequenceDiagram
 
 - `PreferenceStore` 在 Qt `AppLocalDataLocation/preferences.json` 读写版本化 JSON：`schema_version=1`、`active_outfit`、`idle_variant`、`idle_actions_enabled`。写入使用同目录唯一临时文件和 `os.replace`；损坏文件在用户主动保存前备份，不可读或较新版本拒绝覆盖。无密钥、截图或识别文本。
 - `PetWindow` 启动时加载偏好，活动装扮由 `OutfitCatalogLoader` 校验；不存在或失效时回退 `classic`，基础包也失效时沿现有占位角色路径。`idle_variant` 是当前包基础待机加 `variants["idle"]` 的零基序号；超范围回退 0。启动回退不改写原偏好。
-- 固定序号只用于待机，其他动作变体保持轮换。`idle_actions_enabled` 只控制当前包的自动小动作计时，任务与点击/拖拽仍优先；退出停止计时并清理播放器。菜单中的最小 `IdlePreferencePicker` 负责发出选择信号，`PetWindow` 应用并保存；完整 `PetSettingsDialog` 与菜单分组仍属于 04.4 提案。
+- 固定序号只用于待机；点击和随机待机小动作分别由 `ShuffleBag` 洗牌随机抽取，同轮不重复、跨轮避免连续重复。`idle_actions_enabled` 只控制当前包的自动小动作计时，间隔在清单所设最短时长至其两倍之间随机抽取。优先级为功能状态 > 用户拖拽/点击 > 随机待机 > 基础待机；点击可替换当前点击动画而不排队，功能状态期间可移动宠物但不覆盖功能动画。切换装扮重置动作池与计时器，退出停止计时并清理播放器。详见 [动画状态](design/ANIMATION-STATES.md)。菜单中的最小 `IdlePreferencePicker` 负责发出选择信号，`PetWindow` 应用并保存；完整 `PetSettingsDialog` 与菜单分组仍属于 04.4 提案。
 
 ## 8. 并发、取消、异常与资源生命周期
 

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .desktop_theme import BORDER, INK, PAPER, WHITE, WIDGET_STYLE
+from .follow_up_actions import FollowUpActions
 
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
@@ -121,6 +122,8 @@ class AnswerCard(QWidget):
         layout.setSpacing(10)
         layout.addLayout(header)
         layout.addWidget(self.view, 1)
+        self.follow_up_actions = FollowUpActions(self)
+        layout.addWidget(self.follow_up_actions)
         layout.addLayout(actions)
         self._anchor = QRect()
         self._available = QRect()

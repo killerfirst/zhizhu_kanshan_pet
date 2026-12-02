@@ -9,11 +9,18 @@ from uuid import UUID
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QRegion
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QToolTip, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QMenu,
+    QSystemTrayIcon,
+    QToolTip,
+    QWidget,
+)
 
 from kanshan_pet.domain.animation_state import animation_for_task
 from kanshan_pet.domain.outfit import resolve_animation
 from kanshan_pet.domain.question import Answer, KnowledgeError
+from kanshan_pet.domain.shuffle_bag import ShuffleBag
 from kanshan_pet.domain.task import TaskState
 from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 from kanshan_pet.infrastructure.preferences import (
@@ -22,14 +29,18 @@ from kanshan_pet.infrastructure.preferences import (
     PreferenceStore,
 )
 
-from .animation_catalog import DEFAULT_MANIFEST, CharacterCatalog, load_catalog
+from .animation_catalog import DEFAULT_MANIFEST, CharacterCatalog
+from .animation_catalog import load_classic_catalog as load_catalog
 from .animation_player import AnimationPlayer
-from .answer_card import AnswerCard
+from .answer_card import AnswerCard, answer_card_rect_for_anchor
 from .answer_display import choose_answer_surface
+from .chat_transcript import chat_avatar
 from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import choose_feedback_line, choose_line
 from .edge_snap import snap_to_outer_edge
+from .feeding_drag import FEED_MIME, FeedingThumbnail
 from .first_time_guide import FirstTimeGuide
+from .follow_up_dialog import FollowUpDialog
 from .main_window import MainWindow
 from .outfit_catalog_loader import OutfitCatalogLoader
 from .pet_action_menu import PetActionMenu
@@ -103,8 +114,20 @@ class PetWindow(QWidget):
         self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
         self.setToolTip("右键可截图识别或打开主窗口")
 
-        self._menu = PetActionMenu(self)
         self._app_controller = app_controller
+        self._feeding = getattr(app_controller, "feeding_controller", None)
+        self._menu = PetActionMenu(self, notes_available=self._feeding is not None)
+        self._feeding_animation = ""
+        self._thumbnail_drag = False
+        self._follow_up_dialog: FollowUpDialog | None = None
+        self._follow_up_draft = ""
+        self._conversation_message = ""
+        self.setAcceptDrops(self._feeding is not None)
+        if self._feeding is not None:
+            self._feeding.status.connect(self._feed_status)
+            self._feeding.busy_changed.connect(self._feed_busy_changed)
+            self._feeding.note_saved.connect(self._feed_saved)
+            self._feeding.note_reused.connect(self._feed_reused)
         self._question_panel = None
         self._main_window: MainWindow | None = None
         self._hotkey: WindowsCaptureHotkey | None = None
@@ -129,6 +152,9 @@ class PetWindow(QWidget):
                 app_controller.long_wait_prompt.connect(self._show_long_wait_prompt)
             if hasattr(app_controller, "long_wait_resolved"):
                 app_controller.long_wait_resolved.connect(self._resolve_long_wait_prompt)
+            question_controller = getattr(app_controller, "question_controller", None)
+            if hasattr(question_controller, "follow_up_status"):
+                question_controller.follow_up_status.connect(self._follow_up_status)
             self._question_panel.capture_requested.connect(self.begin_desktop_capture)
             if hasattr(app_controller, "confirm_question"):
                 self._question_panel.ask_requested.connect(self._ask_question)
@@ -141,8 +167,11 @@ class PetWindow(QWidget):
             if history_controller is not None:
                 history_controller.failed.connect(self._show_history_error)
         self._bubble = DialogueBubble(self)
+        self._bubble.follow_up_actions.requested.connect(self._open_follow_up)
+        self._bubble.follow_up_actions.cancel_requested.connect(self._cancel_follow_up)
         self._answer_card: AnswerCard | None = None
         self._current_answer: Answer | None = None
+        self._presented_turn_count = -1
         self._dialogue_rng = random.Random()
         self._press_local: QPoint | None = None
         self._press_global: QPoint | None = None
@@ -151,7 +180,9 @@ class PetWindow(QWidget):
         self._visual_state = "idle"
         self._terminal_reaction_played: tuple[str, TaskState] | None = None
         self._variant_indices: dict[str, int] = {}
-        self._idle_action_index = 0
+        self._animation_rng = random.Random()
+        self._click_bag = ShuffleBag(self._animation_rng)
+        self._idle_bag = ShuffleBag(self._animation_rng)
         self._idle_action_timer = QTimer(self)
         self._idle_action_timer.setSingleShot(True)
         self._idle_action_timer.timeout.connect(self._play_idle_action)
@@ -159,6 +190,11 @@ class PetWindow(QWidget):
         self._placeholder_timer.setSingleShot(True)
         self._placeholder_timer.setInterval(300)
         self._placeholder_timer.timeout.connect(lambda: self._play_state("idle"))
+        self._celebration_timer = QTimer(self)
+        self._celebration_timer.setSingleShot(True)
+        self._celebration_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._celebration_timer.setInterval(1800)
+        self._celebration_timer.timeout.connect(self._end_celebration)
         if self._catalog is not None:
             self._play_state("idle")
 
@@ -215,7 +251,8 @@ class PetWindow(QWidget):
             if distance < QApplication.startDragDistance():
                 return
             self._dragging = True
-            self._play_state("dragging")
+            if not self._functional_animation_active():
+                self._play_state("dragging")
         screen = (
             QGuiApplication.screenAt(global_pos) or self.screen() or QGuiApplication.primaryScreen()
         )
@@ -235,6 +272,7 @@ class PetWindow(QWidget):
             event.position().toPoint()
         ):
             self._menu.popup_at(self.mapToGlobal(event.position().toPoint()))
+            self._schedule_idle_action()
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
@@ -250,13 +288,15 @@ class PetWindow(QWidget):
                             self.pos(), self.size(), screen.availableGeometry(), areas
                         )
                     )
-                self._restore_task_animation()
-                self._show_local_line("drag_release")
+                if not self._functional_animation_active():
+                    self._restore_task_animation()
+                    self._show_local_line("drag_release")
                 event.accept()
                 return
             if pressed and self.mask().contains(event.position().toPoint()):
-                self._play_state("clicked")
-                self._show_local_line("click")
+                if not self._functional_animation_active():
+                    self._play_state("clicked")
+                    self._show_local_line("click")
                 event.accept()
                 return
         super().mouseReleaseEvent(event)
@@ -278,7 +318,27 @@ class PetWindow(QWidget):
         )
         if screen is not None:
             self._bubble.reposition(self.geometry(), screen.availableGeometry())
-        self._bubble.show_message(text, kind=kind, task_id=task_id)
+        controller = getattr(self._app_controller, "question_controller", None)
+        pending = bool(
+            kind == "status"
+            and task_id is not None
+            and getattr(controller, "follow_up_pending", False)
+            and str(controller.task_id) == task_id
+        )
+        available = bool(
+            kind == "answer"
+            and self._current_answer is not None
+            and str(self._current_answer.task_id) == task_id
+            and getattr(controller, "can_follow_up", False)
+        )
+        self._bubble.show_message(
+            text,
+            kind=kind,
+            task_id=task_id,
+            follow_up_available=available,
+            follow_up_pending=pending,
+            follow_up_message=self._follow_up_hint() if available or pending else "",
+        )
 
     def _show_question_review(self, task_id, draft) -> None:
         if not self._closed and self._is_current_task(task_id) and self._question_panel is not None:
@@ -316,6 +376,9 @@ class PetWindow(QWidget):
         if state_value not in {"answer_ready", "failed"}:
             self._terminal_reaction_played = None
         if state_value == "capturing":
+            self._conversation_message = self._follow_up_draft = ""
+            if self._follow_up_dialog is not None:
+                self._follow_up_dialog.reject()
             if self._question_panel is not None and self._question_panel.source_task_id is not None:
                 self._question_panel.mark_stopped()
                 self._question_panel.hide()
@@ -327,17 +390,24 @@ class PetWindow(QWidget):
             self.show_message("请检查识别内容，再确认提问。", kind="status", task_id=task_id)
         elif state_value == "ask_pending":
             self._bubble.dismiss_task(task_id)
-            self.show_message("正在寻找答案…", kind="status", task_id=task_id)
+            if self._answer_card is not None:
+                self._answer_card.hide_card()
+            if self._follow_up_dialog is None:
+                self.show_message(
+                    "看山正在思考追问…"
+                    if getattr(controller, "follow_up_pending", False)
+                    else "正在寻找答案…",
+                    kind="status",
+                    task_id=task_id,
+                )
         elif state_value in {"answer_ready", "cancelled", "failed"}:
             self._bubble.dismiss_task(task_id)
             if state_value == "cancelled" and self._restore_main_after_cancel:
                 self.open_main_window()
             self._restore_main_after_cancel = False
-        if (
-            not self._closed
-            and controller is not None
-            and self._visual_state not in {"clicked", "dragging"}
-        ):
+        self._update_follow_up_button()
+        self._refresh_follow_up_dialog()
+        if not self._closed and controller is not None:
             self._restore_task_animation()
         if (
             self._closed
@@ -353,6 +423,14 @@ class PetWindow(QWidget):
             self._question_panel.mark_stopped()
 
     def _show_long_wait_prompt(self, task_id: str) -> None:
+        controller = getattr(self._app_controller, "question_controller", None)
+        if (
+            not self._closed
+            and self._is_current_task(task_id)
+            and getattr(controller, "follow_up_pending", False)
+        ):
+            self._follow_up_status("追问仍在等待，可继续等待或点击「取消追问」。")
+            return
         if (
             self._closed
             or not self._is_current_task(task_id)
@@ -384,7 +462,8 @@ class PetWindow(QWidget):
             return
         if self._question_panel is not None and str(self._question_panel.source_task_id) != task_id:
             return
-        if self._current_answer == answer:
+        turn_count = len(getattr(controller, "conversation_turns", ()))
+        if self._current_answer == answer and turn_count == self._presented_turn_count:
             return
         if self._question_panel is not None:
             self._question_panel.hide()
@@ -396,15 +475,26 @@ class PetWindow(QWidget):
         )
         available = screen.availableGeometry() if screen is not None else QRect()
         self._current_answer = answer
+        self._presented_turn_count = turn_count
+        self._follow_up_draft = ""
         if self._main_window is not None:
             self._main_window.answer_button.setEnabled(True)
-        self._present_answer(answer, available)
+        if self._follow_up_dialog is not None:
+            self._refresh_follow_up_dialog()
+        else:
+            self._present_answer(answer, available)
+        self._update_follow_up_button()
 
     def _present_answer(self, answer: Answer, available: QRect) -> None:
+        controller = getattr(self._app_controller, "question_controller", None)
+        can_follow_up = getattr(controller, "can_follow_up", False)
+        hint = self._follow_up_hint()
         if (
             choose_answer_surface(
                 answer.text,
-                fits_one_bubble_page=self._bubble.fits_answer_on_one_page(answer.text, available),
+                fits_one_bubble_page=self._bubble.fits_answer_on_one_page(
+                    answer.text, available, follow_up=bool(can_follow_up or hint)
+                ),
             )
             == "bubble"
         ):
@@ -416,12 +506,21 @@ class PetWindow(QWidget):
             self._bubble.dismiss()
             if self._answer_card is None:
                 self._answer_card = AnswerCard(self)
+                self._answer_card.follow_up_actions.requested.connect(self._open_follow_up)
+            self._answer_card.follow_up_actions.configure(can_follow_up, message=hint)
             self._answer_card.show_answer(answer.text, self.geometry(), available)
 
     def _open_current_answer(self) -> None:
         if self._closed or self._current_answer is None:
             return
+        if self._follow_up_dialog is not None:
+            self._follow_up_dialog.raise_()
+            self._follow_up_dialog.activateWindow()
+            return
         controller = getattr(self._app_controller, "question_controller", None)
+        if getattr(controller, "follow_up_pending", False):
+            self.show_message("看山正在思考追问…", kind="status", task_id=str(controller.task_id))
+            return
         if controller is not None and (
             controller.task_id != self._current_answer.task_id
             or controller.state != TaskState.ANSWER_READY
@@ -438,6 +537,229 @@ class PetWindow(QWidget):
             self._main_window.answer_button.setEnabled(False)
         if self._answer_card is not None:
             self._answer_card.hide_card()
+
+    def _open_follow_up(self, preset: str = "") -> None:
+        controller = getattr(self._app_controller, "question_controller", None)
+        if self._closed or controller is None or self._current_answer is None:
+            return
+        task_id = controller.task_id
+        if self._current_answer.task_id != task_id or controller.follow_up_pending:
+            return
+        if self._feeding is not None and self._feeding.busy:
+            self.show_message("请先完成或取消当前投喂。", kind="feedback")
+            return
+        if not getattr(controller, "can_follow_up", False):
+            return
+        # A deliberate preset click is the user's send action. No extra review dialog.
+        if preset:
+            controller.ask_follow_up(task_id, preset)
+            return
+        if self._follow_up_dialog is not None:
+            self._follow_up_dialog.raise_()
+            return
+        parent = (
+            self._main_window
+            if self._main_window is not None and self._main_window.isVisible()
+            else self
+        )
+        dialog = FollowUpDialog(
+            parent,
+            task_id,
+            lambda text: controller.preview_follow_up(task_id, text),
+            chat_avatar(self._catalog),
+        )
+        self._follow_up_dialog = dialog
+        dialog.editor.setPlainText(self._follow_up_draft)
+
+        def send(question: str) -> None:
+            if self._feeding is not None and self._feeding.busy:
+                dialog.restore_draft(question)
+                self._refresh_follow_up_dialog()
+                return
+            if not controller.ask_follow_up(task_id, question):
+                dialog.restore_draft(question)
+
+        dialog.send_requested.connect(send)
+        dialog.cancel_requested.connect(self._cancel_follow_up)
+        dialog.finished.connect(lambda: self._follow_up_dialog_closed(dialog))
+        dialog.finished.connect(dialog.deleteLater)
+        self._bubble.dismiss()
+        if self._answer_card is not None:
+            self._answer_card.hide_card()
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            dialog.setGeometry(
+                answer_card_rect_for_anchor(
+                    self.geometry(), dialog.size(), screen.availableGeometry()
+                )
+            )
+        dialog.open()
+        self._refresh_follow_up_dialog()
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.editor.setFocus()
+
+    def _refresh_follow_up_dialog(self) -> None:
+        dialog = self._follow_up_dialog
+        controller = getattr(self._app_controller, "question_controller", None)
+        if dialog is None or controller is None or dialog.task_id != controller.task_id:
+            return
+        feeding_busy = self._feeding is not None and self._feeding.busy
+        dialog.set_conversation(
+            controller.confirmed_text,
+            controller.conversation_turns,
+            pending_question=controller.pending_follow_up,
+            can_send=controller.can_follow_up and not feeding_busy,
+            message="请先完成或取消当前投喂。" if feeding_busy else self._conversation_message,
+        )
+
+    def _follow_up_dialog_closed(self, dialog: FollowUpDialog) -> None:
+        if self._follow_up_dialog is not dialog:
+            return
+        self._follow_up_dialog = None
+        controller = getattr(self._app_controller, "question_controller", None)
+        if not self._closed and controller is not None and dialog.task_id == controller.task_id:
+            self._follow_up_draft = dialog.editor.toPlainText()
+            if self._feeding is None or not self._feeding.busy:
+                self._open_current_answer()
+
+    def _cancel_follow_up(self) -> None:
+        controller = getattr(self._app_controller, "question_controller", None)
+        if not self._closed and getattr(controller, "follow_up_pending", False):
+            controller.cancel(controller.task_id)
+
+    def _follow_up_hint(self) -> str:
+        controller = getattr(self._app_controller, "question_controller", None)
+        if not hasattr(controller, "can_follow_up"):
+            return ""
+        if self._conversation_message:
+            return self._conversation_message
+        return ""
+
+    def _follow_up_status(self, message: str) -> None:
+        self._conversation_message = message
+        controller = getattr(self._app_controller, "question_controller", None)
+        if self._follow_up_dialog is not None:
+            self._refresh_follow_up_dialog()
+        elif message and controller is not None and self._current_answer is not None:
+            if controller.state is TaskState.ANSWER_READY and not controller.follow_up_pending:
+                self._open_current_answer()
+            elif controller.state is TaskState.ASK_PENDING and controller.follow_up_pending:
+                self.show_message(
+                    "看山正在思考追问…", kind="status", task_id=str(controller.task_id)
+                )
+        self._update_follow_up_button()
+
+    def _update_follow_up_button(self) -> None:
+        if self._main_window is None:
+            return
+        controller = getattr(self._app_controller, "question_controller", None)
+        if not hasattr(controller, "can_follow_up"):
+            return
+        window = self._main_window
+        has_answer = self._current_answer is not None
+        window.answer_button.setEnabled(has_answer)
+        window.conversation_status.setText(self._conversation_message)
+        window.conversation_status.setVisible(bool(self._conversation_message))
+
+    def _start_feeding_drag(self) -> None:
+        controller = self._app_controller.question_controller
+        if (
+            self._feeding.busy
+            or self._celebration_timer.isActive()
+            or not (controller.state is TaskState.IDLE or controller.state.is_terminal)
+        ):
+            self._feeding.status.emit("请先完成当前问答或投喂。")
+            return
+        self._thumbnail_drag = True
+        self._feeding_animation = "feeding_wait"
+        self._bubble.dismiss()
+        self._set_feeding_mask()
+        self._play_state("feeding_wait")
+
+    def _set_feeding_mask(self) -> None:
+        # A stable target while jumping frames change their silhouette.
+        self.setMask(QRegion(self.rect().adjusted(8, 6, -8, -6), QRegion.RegionType.Ellipse))
+
+    def _finish_feeding_drag(self, dropped: bool) -> None:
+        self._thumbnail_drag = False
+        self._on_animation_frame()
+        if not dropped and self._feeding_animation == "feeding_wait":
+            self._feeding_animation = ""
+            self._restore_task_animation()
+
+    def _can_feed_drop(self, event) -> bool:
+        source = event.source()
+        return (
+            self._thumbnail_drag
+            and isinstance(source, FeedingThumbnail)
+            and self._main_window.history.isAncestorOf(source)
+            and bytes(event.mimeData().data(FEED_MIME))
+            == source.screenshot_id.value.encode("utf-8")
+            and self.mask().contains(event.position().toPoint())
+        )
+
+    def dragEnterEvent(self, event) -> None:
+        if self._can_feed_drop(event):
+            self._feeding_animation = "feeding_wait"
+            self._restore_task_animation()
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._can_feed_drop(event):
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event) -> None:
+        if self._feeding_animation == "feeding_wait":
+            self._feeding_animation = ""
+            self._restore_task_animation()
+        event.accept()
+
+    def dropEvent(self, event) -> None:
+        if not self._can_feed_drop(event):
+            return
+        if self._feeding.begin(event.source().screenshot_id):
+            event.acceptProposedAction()
+
+    def _feed_status(self, message: str) -> None:
+        if self._closed:
+            return
+        if not self._feeding.busy:
+            self.show_message(message, kind="feedback")
+        elif self._feeding_animation == "feeding_thinking":
+            self.show_message(message, kind="status")
+
+    def _feed_busy_changed(self, busy: bool) -> None:
+        if self._closed:
+            return
+        if busy:
+            self._feeding_animation = "feeding_thinking"
+            self._restore_task_animation()
+        else:
+            if self._feeding_animation != "feeding_celebrate":
+                self._feeding_animation = ""
+                self._restore_task_animation()
+        self._refresh_follow_up_dialog()
+
+    def _feed_saved(self) -> None:
+        self._learning_feedback("我学会啦！")
+
+    def _feed_reused(self) -> None:
+        self._learning_feedback("这段我已经学会啦！原笔记还在。")
+
+    def _learning_feedback(self, message: str) -> None:
+        if self._closed:
+            return
+        self._feeding_animation = "feeding_celebrate"
+        self._celebration_timer.start()
+        self._restore_task_animation()
+        self.show_message(message, kind="feedback")
+
+    def _end_celebration(self) -> None:
+        self._celebration_timer.stop()
+        if self._feeding_animation == "feeding_celebrate":
+            self._feeding_animation = ""
+            self._restore_task_animation()
 
     def _show_no_text_feedback(self, task_id) -> None:
         if not self._closed and self._is_current_task(task_id):
@@ -491,48 +813,64 @@ class PetWindow(QWidget):
         self._visual_state = state
         if self._catalog is not None:
             choices = (resolved,) + self._catalog.variants.get(state, ())
-            index = self._idle_variant if state == "idle" else self._variant_indices.get(state, 0)
-            if state != "idle":
+            if state == "idle":
+                index = self._idle_variant
+            elif state == "clicked":
+                index = self._click_bag.draw(len(choices))
+            else:
+                index = self._variant_indices.get(state, 0)
                 self._variant_indices[state] = index + 1
             self._player.play(state, choices[index % len(choices)])
-            if (
-                self._catalog is not None
-                and state == "idle"
-                and self._catalog.idle_actions
-                and self._idle_actions_enabled
-                and self._task_is_idle()
-            ):
-                self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
+            self._schedule_idle_action()
         else:
             self.update()
             if state == "clicked":
                 self._placeholder_timer.start()
 
+    def _schedule_idle_action(self) -> None:
+        if (
+            not self._closed
+            and self._catalog is not None
+            and self._catalog.idle_actions
+            and self._idle_actions_enabled
+            and self._visual_state == "idle"
+            and not self._functional_animation_active()
+        ):
+            interval = self._catalog.idle_action_interval_ms
+            self._idle_action_timer.start(self._animation_rng.randint(interval, interval * 2))
+
     def _play_idle_action(self) -> None:
         if (
             self._closed
             or self._catalog is None
+            or not self._catalog.idle_actions
             or not self._idle_actions_enabled
             or self._visual_state != "idle"
-            or not self._task_is_idle()
+            or self._functional_animation_active()
         ):
             return
         if self._press_local is not None:
-            self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
+            self._schedule_idle_action()
             return
         actions = self._catalog.idle_actions
-        spec = actions[self._idle_action_index % len(actions)]
-        self._idle_action_index += 1
+        spec = actions[self._idle_bag.draw(len(actions))]
+        self._idle_action_timer.stop()
         self._visual_state = "idle_action"
         self._player.play("idle_action", spec)
 
     def _on_animation_frame(self) -> None:
         if self._closed:
             return
-        self.setMask(self._player.hit_region)
+        if self._thumbnail_drag:
+            self._set_feeding_mask()
+        else:
+            self.setMask(self._player.hit_region)
         self.update()
 
     def _on_animation_finished(self, name: str) -> None:
+        if self._feeding_animation == "feeding_celebrate":
+            # Hold the final frame until the celebration's owned timer finishes.
+            return
         if not self._closed and name in ("clicked", "idle_action") and self._visual_state == name:
             self._restore_task_animation()
         elif not self._closed and name in ("answering", "error") and self._visual_state == name:
@@ -554,6 +892,17 @@ class PetWindow(QWidget):
     def _task_is_idle(self) -> bool:
         controller = getattr(self._app_controller, "question_controller", None)
         return controller is None or controller.state == TaskState.IDLE
+
+    def _functional_animation_active(self) -> bool:
+        """Keep capture/answer/feeding feedback ahead of decorative actions."""
+        controller = getattr(self._app_controller, "question_controller", None)
+        state = controller.state if controller is not None else TaskState.IDLE
+        return bool(
+            self._feeding_animation
+            or self._thumbnail_drag
+            or (state != TaskState.IDLE and not state.is_terminal)
+            or (self._visual_state in {"answering", "error"} and self._player.is_playing)
+        )
 
     def offer_first_time_guide(self, store: FirstTimeStore) -> None:
         """Offer the introduction once while this visible window is idle."""
@@ -625,6 +974,10 @@ class PetWindow(QWidget):
             self.begin_desktop_capture()
         elif action == "打开主窗口":
             self.open_main_window()
+        elif action == "知识笔记":
+            self.open_main_window()
+            if self._main_window is not None:
+                self._main_window.show_page(4)
 
     def open_main_window(self) -> None:
         if self._closed:
@@ -641,6 +994,7 @@ class PetWindow(QWidget):
             area = self.screen().availableGeometry()
             window.resize(window.size().boundedTo(area.size()))
             window.move(area.center() - window.rect().center())
+            self._update_follow_up_button()
         if self._main_window.isMinimized():
             self._main_window.showNormal()
         else:
@@ -654,6 +1008,12 @@ class PetWindow(QWidget):
         controller = getattr(self._app_controller, "question_controller", None)
         if controller is not None and controller.state == TaskState.CAPTURING:
             return
+        if self._feeding is not None:
+            if self._feeding.busy and not self._feeding.can_cancel:
+                self.show_message("笔记正在保存，请稍候。", kind="feedback")
+                return
+            self._feeding.cancel()
+        self._end_celebration()
         if self._first_time_store is not None and not self._first_time_completion_attempted:
             self._complete_first_time_guide()
         self._menu.hide()
@@ -668,11 +1028,27 @@ class PetWindow(QWidget):
         return controller is None or str(controller.task_id) == task_id
 
     def _restore_task_animation(self) -> None:
+        if self._feeding_animation:
+            state = self._feeding_animation
+            if self._catalog is not None and state not in self._catalog.animations:
+                if state == "feeding_celebrate":
+                    state = "answering" if "answering" in self._catalog.animations else "idle"
+                elif state == "feeding_thinking":
+                    state = "thinking" if "thinking" in self._catalog.animations else "idle"
+                else:
+                    state = "idle"
+            if self._catalog is not None:
+                # Repositioning or other unrelated events must not restart the loop.
+                if self._player.active_name != state or self._switching_outfit:
+                    self._play_state(state)
+            return
         controller = getattr(self._app_controller, "question_controller", None)
         state = controller.state if controller is not None else TaskState.IDLE
         if state in {TaskState.ANSWER_READY, TaskState.FAILED}:
             reaction = (str(controller.task_id), state)
             if self._terminal_reaction_played == reaction:
+                if self._visual_state == animation_for_task(state) and self._player.is_playing:
+                    return
                 self._play_state("idle")
                 return
             self._terminal_reaction_played = reaction
@@ -713,7 +1089,10 @@ class PetWindow(QWidget):
         if index == self._idle_variant:
             return True
         self._idle_variant = index
-        if self._visual_state in {"idle", "idle_action"} and self._task_is_idle():
+        if (
+            self._visual_state in {"idle", "idle_action"}
+            and not self._functional_animation_active()
+        ):
             self._play_state("idle")
         self._save_preferences()
         if self._main_window is not None:
@@ -728,11 +1107,10 @@ class PetWindow(QWidget):
         self._idle_actions_enabled = enabled
         if not enabled:
             self._idle_action_timer.stop()
-            if self._visual_state == "idle_action" and self._task_is_idle():
+            if self._visual_state == "idle_action" and not self._functional_animation_active():
                 self._play_state("idle")
-        elif self._catalog is not None and self._visual_state == "idle" and self._task_is_idle():
-            if self._catalog.idle_actions:
-                self._idle_action_timer.start(self._catalog.idle_action_interval_ms)
+        else:
+            self._schedule_idle_action()
         self._save_preferences()
         return True
 
@@ -750,7 +1128,7 @@ class PetWindow(QWidget):
         old_catalog = self._catalog
         old_state = self._visual_state
         old_variants = self._variant_indices.copy()
-        old_idle_index = self._idle_action_index
+        old_click_bag, old_idle_bag = self._click_bag, self._idle_bag
         old_idle_variant = self._idle_variant
         self._switching_outfit = True
         try:
@@ -760,14 +1138,15 @@ class PetWindow(QWidget):
             self._player.clear()
             self._catalog = candidate
             self._variant_indices.clear()
-            self._idle_action_index = 0
+            self._click_bag = ShuffleBag(self._animation_rng)
+            self._idle_bag = ShuffleBag(self._animation_rng)
             self._idle_variant = 0
             self._restore_task_animation()
             if self._player.active_movie is None:
                 self._player.clear()
                 self._catalog = old_catalog
                 self._variant_indices = old_variants
-                self._idle_action_index = old_idle_index
+                self._click_bag, self._idle_bag = old_click_bag, old_idle_bag
                 self._idle_variant = old_idle_variant
                 if old_catalog is not None:
                     self._play_state(old_state if old_state in old_catalog.animations else "idle")
@@ -803,6 +1182,8 @@ class PetWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self._closed = True
+        if self._follow_up_dialog is not None:
+            self._follow_up_dialog.reject()
         if self._first_time_guide is not None:
             self._first_time_guide.close()
         self._clear_current_answer()
@@ -821,6 +1202,7 @@ class PetWindow(QWidget):
         self._bubble.close()
         self._idle_action_timer.stop()
         self._placeholder_timer.stop()
+        self._celebration_timer.stop()
         self._player.clear()
         self._clear_press()
         self._visual_state = "idle"

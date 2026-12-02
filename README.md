@@ -1,39 +1,62 @@
 # 知乎看山截图桌宠
 
-以刘看山为形象的 Windows 桌面陪伴与知识辅助项目。Pet 基础互动、GIF 动画、用户主动截图、本地 OCR、可编辑文字确认、本地截图历史和经自有 FastAPI 的单轮问答已实现。回答按结构及气泡单页能力进入纯文本漫画气泡或 Markdown 结果卡；问答历史和知乎正式接口授权仍待后续核实。03.6 回答展示已获用户人工验收确认，具体证据边界见交付报告。
+看山是 Windows 桌面伴侣。你可以点击、拖动和更换装扮，也可以主动框选屏幕上的文字，在本机识别并编辑后再提问。在回答气泡或卡片中可以继续追问；主窗口可以搜索本地问答历史，也可以把历史截图拖给看山以整理知识笔记。
 
-## 环境
+## Windows 快速开始
 
-- Windows 目标平台
-- Python 3.12（由 `.python-version` 指定）
-- uv
-
-安装 Python 3.12 后，在仓库根目录同步锁定依赖：
+安装 uv 后，在仓库根目录同步依赖并启动客户端。项目的 Python 版本由 [版本文件](.python-version) 固定为 3.12。
 
 ```powershell
 uv sync --locked
+uv run --locked python -m kanshan_pet
 ```
 
-需要同步服务端依赖进行开发时，选择 workspace 中的后端包：
+## 体验路线
+
+1. **打开主窗口。** 启动时会出现「看山 · 桌面助手」。关闭这个窗口后，可右键看山点「打开主窗口」，或点击系统托盘里的看山。右键菜单还有「截图识别」。左键单击和双击都用于互动，按住左键拖动可移动桌宠。
+2. **装扮与互动。** 在「桌宠装扮」查看已启用的「经典看山」和待替换素材的「像素看山」。经典包有 7 个随机点击动作与 4 个随机待机小动作；「待机设置」可以选择当前装扮提供的变体并开关随机小动作（25–50 秒一次），设置在重启后恢复。
+3. **截图。** 切到有测试文字的窗口，按 **Alt + Shift + G**，拖动框选后松开。按 **Esc** 可取消。快捷键被占用时，首页会提示，你仍可从主窗口点「开始截图」或从右键菜单点「截图识别」。
+4. **审阅并提问。** 本地 OCR 完成后，可编辑识别文字、补充问题或重新截图。点「确认并提问」后，仅将审阅确认的文本发送给本项目 FastAPI。接通问答服务时，短纯文本回答出现在看山气泡，结构化或较长的回答进入结果卡，两种回答都可从首页「查看当前回答」重开。 [问答服务配置](server/README.md)
+5. **继续追问。** 收到回答后，直接点击气泡或长回答卡片中的「看不懂」「深入解释」「举个例子」，即可发送并进入思考；无需再次确认，也不显示常驻「点击即发送」提示。点「继续追问」打开本截图的完整对话记录，看山及其装扮头像居左、用户及通用头像居右，使用独立消息气泡；输入问题后发送，回答会追加在同一窗口中，可继续提问或展开查看实际外发文本。追问次数不设应用上限，仍受服务额度和单次 4000 字符限制；长会话外发优先保留首轮确认文本与近期问答，本地历史始终完整。等待时可取消追问；关闭窗口后可从主窗口首页重新查看当前回答或等待状态，也可重新截图开始新会话。
+6. **查看并搜索历史。** 在「截图历史」搜索提问、回答或已确认的识别文本，支持中文短词和连续句子。点「查看」打开原图，可切换到「原始像素」。点「问答」读取关联对话。
+7. **投喂并查看笔记。** 按住有问答的截图缩略图约 120 毫秒并拖动，拖放时图片改为带闪烁小星星的像素饼干，看山会兴奋地跳跃挥手；拖到看山身上松手即发送问答文字，不再弹出确认窗，原图留在本机。拖放中可按 Esc，或在看山外松手取消。成功生成至少展示 2 秒独立读书思考动画（`feeding_thinking.gif`，区别于普通问答的 `thinking.gif`，不再使用咀嚼动画），然后自动保存，无需确认。保存成功时看山说「我学会啦！」并播放约 1.8 秒学习成功庆祝动画。历史列表显示「已投喂 / 未投喂」，可以重复投喂相同对话，但复用已有笔记、不重复请求或创建笔记；有新问答或删除对应笔记时可重新生成。可从主窗口或右键菜单进入「知识笔记」，阅读或删除。左下角「退出看山」结束应用并释放全局快捷键。
+
+截图、OCR 和历史可以在本地独立体验。首次启动时，看山旁会出现截图引导，可从引导直接开始截图，也可点「知道了」收起。
+
+## 本地数据
+
+成功框选的原图以 PNG 保存在本地应用数据目录，保留 90 天。历史页从原图生成内存缩略图，OCR 失败时仍保留成功框选的原图。旧截图历史会自动升级。收到回答后，已确认的识别文本、意图、提问及回答按截图保存。删除截图或到期清理时，同步清除原图、关联问答及搜索索引。
+
+用户主动生成的笔记保存生成结果、保存时间和查重元数据，单独保留，支持手动删除。原图、识别文本和原问答不会另存进笔记。有效投喂松手即主动发送必要的问答文本，不再弹出二次确认；过长对话按已确认的服务长度边界选取或截断。同一截图的同一段对话已有笔记时会提示，完成新追问后可再整理。删除原截图后仍可阅读已保存的笔记。
+
+## 验证与进度
+
+04.4–04.6 已验收；Phase 05 的 05.1–05.5 及经典装扮动画重制于 2026-12-02 获用户人工验收确认。像素装扮仍待补齐真实素材；最新自动化回归的证据范围与限制见验收记录。 [04.4–04.6 联合验收记录](docs/reports/windows-desktop-experience.md) [Phase 05 验收记录](docs/reports/phase05-history-and-feeding.md) [Roadmap](ROADMAP.md)
+
+## 开发与维护
+
+### 服务端
+
+按需同步服务端包。桌面客户端与 FastAPI 服务端通过 uv workspace 共用锁文件。知乎 Access Secret 只在服务端配置，正式接口权限和额度待核实。 [服务端启动与密钥配置](server/README.md)
 
 ```powershell
 uv sync --locked --package kanshan-pet-server
 ```
 
-启动桌宠窗口：
+体验 Phase 05 时可使用合成回答，无需知乎密钥。先在一个 PowerShell 启动本地替身。
 
 ```powershell
+uv run --locked --all-packages uvicorn tests.server.phase05_demo:app --host 127.0.0.1 --port 8765
+```
+
+再另开一个 PowerShell，在仓库根目录启动客户端。
+
+```powershell
+$env:KNOWLEDGE_API_BASE_URL = 'http://127.0.0.1:8765'
 uv run --locked python -m kanshan_pet
 ```
 
-### Windows 体验路线
-
-1. 启动后打开「看山 · 桌面助手」。关闭主窗口后，右键桌宠选择「打开主窗口」，或点击系统托盘中的看山。左键点击播放互动动画，按住拖动可移动桌宠。
-2. 从「桌宠装扮」切换「雾紫徒步」或「金色雨衣」，在「待机设置」检查当前待机和小动作开关。设置在重启后恢复。
-3. 切换到有测试文字的窗口，按 **Alt + Shift + G** 再拖动选区。也可使用主窗口「开始截图」或桌宠右键的「截图识别」。快捷键被占用时，首页显示提示。选区支持 Esc 取消。
-4. OCR 在本机运行。审阅时可以编辑识别文本、补充问题或重新截图。点击「确认并提问」后仅发送审阅后的文本到自有 FastAPI；运行问答服务的方法见 [服务端 README](server/README.md)。空结果可手动输入，低分文本提示复查。
-5. 短纯文本回答显示在看山气泡，结构化或较长的回答进入结果卡。主窗口首页可重开当前回答。
-6. 在「截图历史」点「查看」打开原图，可切换到原始像素并滚动。左下角「退出看山」关闭应用并释放快捷键。
+可截图提问「什么是条件概率？」，追问「什么是给定事件？」，搜索「条件概率」或「给定事件指已经知道发生的事件」。投喂后看到「已投喂」，重复投喂确认不会新增笔记；删除原截图，回到「知识笔记」应仍能阅读生成结果。
 
 ### 调整看山的回答语气
 
@@ -48,23 +71,19 @@ uv run --locked --all-packages pytest -q tests/server/test_prompt.py tests/serve
 
 如修改了任务规则或事实边界，还应同步更新相关测试并运行完整回归。用少量合成问题对照修改前后的真实回答，检查角色语气、任务完成度和不编造情况；提示词测试通过只证明发送的消息符合契约，不能保证模型实际措辞。验收样本及当前未验证项见 [03.4 交付报告](docs/reports/change-personality.md)。
 
-### 首次使用引导（已通过人工验收）
+### 重置首次使用引导
 
-没有引导完成标记时，桌宠首次显示后会在旁边提示“右键看山 → 截图识别 → 选区、检查文字、确认提问”。可点“开始截图”进入现有主动截图流程，或点“知道了”收起。点「知道了」或从任意入口主动开始截图后，客户端会在本地应用数据目录的 `first_time.ini` 写入独立完成标记；之后启动不再重复提示。仅关闭应用而未操作引导不会写入标记，下次仍会显示。标记写入失败时本次会话收起引导，下次仍可能显示。已有截图历史不会影响此判定。引导不自动截图、识别或向服务端发送数据。自动化结果和人工验收边界见 [首次使用引导交付报告](docs/reports/first-time-guide.md)。
-
-开发时若需重复体验引导，先退出客户端。在资源管理器地址栏粘贴 `%LOCALAPPDATA%\ZhihuKanshanPet\ZhihuKanshanPet`，找到 `first_time.ini`，将 `[first_time]` 节下的 `v1\completed=1` 改为 `v1\completed=0`，保存后重启。**文件只在点「知道了」或主动开始截图并成功写入时才创建**；若没有该文件，无需修改，直接启动就是首次使用状态。客户端只把值 `1` 视为已完成；不要改动截图历史文件。
+开发时若需重复体验引导，先退出客户端。在资源管理器地址栏粘贴 `%LOCALAPPDATA%\ZhihuKanshanPet\ZhihuKanshanPet`，找到 `first_time.ini`，将 `[first_time]` 节下的 `v1\completed=1` 改为 `v1\completed=0`，保存后重启。**文件只在点「知道了」或主动开始截图并成功写入时才创建**；文件缺失时直接启动即可体验首次引导。客户端只把值 `1` 视为已完成；不要改动截图历史文件。
 
 要修改引导文案，编辑 `kanshan_pet/ui/first_time_guide.py` 中 `self.message = QLabel(...)` 的文字，保存并重启客户端即可。若引导已完成，先按上段把完成值改为 `0`，再重启预览新文案；改动文案后也应同步更新对应测试。
 
-### 本地截图历史与气泡
+首次使用引导的实现和验收见 [首次使用引导交付报告](docs/reports/first-time-guide.md)。
 
-成功框选的原图保存到本地应用数据目录，保留 90 天。主窗口的「截图历史」页从原图异步生成内存缩略图，支持查看原图和单条删除。原图损坏或被移走时会提示。即使 OCR 失败也保留已成功捕获的截图。历史仅保存图片和必要元数据，识别文本、问题和回答由当前任务使用。存储位置见 [截图历史交付报告](docs/reports/screenshot-history.md)，本轮验证见 [04.4–04.6 联合验收记录](docs/reports/windows-desktop-experience.md)。
+### 对话气泡与互动反馈
 
-真实拖拽松手时，角色进入贴边阈值范围会吸附到当前屏幕可用区外边缘；当前默认阈值为 48 Qt 逻辑像素。有效点击和拖拽松手各有 30% 概率显示本地固定台词。短回答使用纯文本漫画气泡逐字显示，最多十行且一页读完；普通互动、状态与反馈仍按最多四行分页，日常单页台词显示完约 3 秒后自动收起。结构化或超出气泡容量的回答使用可滚动、可复制的 Markdown 结果卡；关闭后可从主窗口首页「查看当前回答」重开，直到新任务替换。截图 OCR 文字确认在独立的识别内容审阅窗口中完成。回答展示已获用户人工验收确认，详见 [03.6 交付报告](docs/reports/answer-display.md)。
+真实拖拽松手时，角色在屏幕可用区外缘 48 Qt 逻辑像素内会贴边。有效点击和拖拽松手各有 30% 概率显示本地台词。互动、状态和反馈气泡每页最多四行，普通单页台词显示完约 3 秒后收起。短回答气泡最多十行，长回答卡支持滚动、选择和复制。 [边缘吸附与对话报告](docs/reports/pet-edge-dialogue.md) [回答展示报告](docs/reports/answer-display.md)
 
-本轮边缘吸附与对话气泡的人工验收已由用户确认全部通过，无需重复。后续若修改行为，可在 Windows 单屏桌面把看山分别拖到四边和角落，确认贴边后可拖离、任务栏不被遮住。多次点击、拖拽直到气泡出现，检查它跟随角色且不遮住角色、长短句逐字显示、翻页和关闭有效；从主窗口退出后确认无残留气泡或应用进程。详细结果与证据边界见 [边缘吸附与对话报告](docs/reports/pet-edge-dialogue.md)。
-
-OCR 质量反馈的 Windows 人工验收已通过：空结果重拍提示、低分结果保留并可编辑、日常桌宠互动和退出清理均已检查。当前反馈功能使用固定默认阈值 `0.98`；通过本地配置调整阈值属于后续扩展。实现、自动化验证及验收状态见 [OCR 质量反馈报告](docs/reports/ocr-confidence-feedback.md)。
+OCR 的默认审核阈值为 `0.98`，低分时保留文本并提示复查，空结果可以手动输入或重新截图。 [OCR 质量反馈报告](docs/reports/ocr-confidence-feedback.md)
 
 ### OCR 模型内存占用优化（已批准设计，尚未实现）
 
@@ -80,17 +99,19 @@ OCR 质量反馈的 Windows 人工验收已通过：空结果重拍提示、低�
 
 ### 更换对话气泡外观
 
-当前气泡由 `kanshan_pet/ui/dialogue_bubble.py` 的 `DialogueBubble.paintEvent()` 用 Qt 绘制，**没有可直接替换的气泡 PNG/GIF 文件或样式配置**。若只调整背景色、描边、圆角和尾巴形状，需修改该方法；文字与按钮的内边距在同一文件的 `__init__()` 中，宽高计算在 `show_message()` 中。修改时须保持透明窗口、尾巴能随上下左右方位变化、正文和“下一页/关闭”按钮不被遮挡、不同长度文本能分页且气泡留在屏幕可用区。若想用自制图片气泡，当前不能仅把图片放进文件夹替换，还需要另行实现随尺寸伸缩及四方尾巴的绘制方案，并补气泡定位、长文和退出测试。
+主窗口、审阅窗和气泡采用共享配色与控件样式。当前气泡由 `kanshan_pet/ui/dialogue_bubble.py` 的 `DialogueBubble.paintEvent()` 用 Qt 绘制，**没有可直接替换的气泡 PNG/GIF 文件或样式配置**。若只调整背景色、描边、圆角和尾巴形状，需修改该方法；文字与按钮的内边距在同一文件的 `__init__()` 中，宽高计算在 `show_message()` 中。修改时须保持透明窗口、尾巴能随上下左右方位变化、正文和“下一页/关闭”按钮不被遮挡、不同长度文本能分页且气泡留在屏幕可用区。若想用自制图片气泡，当前不能仅把图片放进文件夹替换，还需要另行实现随尺寸伸缩及四方尾巴的绘制方案，并补气泡定位、长文和退出测试。
 
 ### 替换和增加动画
 
-当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。04.1 定义的 v2 独立装扮包放在 `outfits/<outfit_id>/`，每包有自己的 `manifest.json` 和 `animations/`；用户已确认 04.1 人工验收通过，逐项实机记录未提供。04.2 应用内发现和会话内切换已获用户人工验收通过。v2 可选 `feeding_wait` 与 `chewing` 目前只是素材状态，不会触发投喂。格式、字段和同包回退见 [装扮包格式](docs/design/OUTFIT-PACK.md) 与 [动画状态](docs/design/ANIMATION-STATES.md)，验收证据边界见 [04.1 交付报告](docs/reports/outfit-pack-format.md) 和 [04.2 交付报告](docs/reports/outfit-switching.md)。
+当前角色包在 `kanshan_pet/assets/characters/kanshan/`，动画文件放在 `animations/`，配置见 `manifest.json`。03.5 已提供 `idle`、`clicked`、`dragging`、`reading`、`thinking`、`answering`、`error` 七种动作；人工验收已通过。04.1 定义的 v2 独立装扮包放在 `outfits/<outfit_id>/`，每包有自己的 `manifest.json` 和 `animations/`；用户已确认 04.1 人工验收通过，逐项实机记录未提供。04.2 应用内发现和会话内切换已获用户人工验收通过。Phase 05 投喂使用 `feeding_wait.gif`、`feeding_thinking.gif` 和 `feeding_celebrate.gif`；普通问答保留 `thinking.gif`，内置包已解除旧 `chewing.gif` 的引用。经典包的投喂补充素材配置在 `feeding.json`。格式、字段和同包回退见 [装扮包格式](docs/design/OUTFIT-PACK.md) 与 [动画状态](docs/design/ANIMATION-STATES.md)，验收证据边界见 [04.1 交付报告](docs/reports/outfit-pack-format.md) 和 [04.2 交付报告](docs/reports/outfit-switching.md)。
 
 - **替换现有动画**：用新的透明 GIF 替换同名文件，或修改对应 `file` 文件名。按 GIF 原画布像素更新 `source_box: [x, y, width, height]`，确保覆盖所有帧；`clicked`、`answering`、`error` 等一次性动作还要设置足够播放完整动作的 `max_duration_ms`。重启桌宠查看效果。
-- **增加同一动作的动画**：把新 GIF 放进当前装扮的 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下；待机变体通过“待机设置”固定选择，其他动作变体在进入该状态时轮换播放。变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数 `idle_action_interval_ms`。
+- **增加同一动作的动画**：把新 GIF 放进当前装扮的 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下；待机变体通过“待机设置”固定选择，点击变体由洗牌随机池抽取，轮内不重复、轮间避免连续重复。变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数最短间隔 `idle_action_interval_ms`（经典 25–50 秒随机一次）。正常点击、拖拽可立即打断待机小动作；功能动画优先，不被普通互动覆盖。
 - **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。状态名契约在 `kanshan_pet/domain/outfit.py`；任务动作映射在 `kanshan_pet/domain/animation_state.py`，点击、拖拽由 `kanshan_pet/ui/pet_window.py` 的事件方法触发，并须补测试。新增业务阶段先按架构流程审查。
 
-**切换装扮：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 GIF 后，打开主窗口「桌宠装扮」选择。列表标出当前项，无效包可悬停查看原因。成功切换时保存活动装扮，并将待机选择重置为基础待机。仓库自带「经典看山」「雾紫徒步」「金色雨衣」及已有验收测试装扮。两套新装扮由仓库的经典 GIF 派生，供开发验收使用；正式分发前需核查角色授权。既有切换验证见 [装扮切换报告](docs/reports/outfit-switching.md)。
+**切换装扮：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 GIF 后，打开主窗口「桌宠装扮」选择。列表标出当前项，无效包可悬停查看原因。成功切换时保存活动装扮，并将待机选择重置为基础待机。当前提供「经典看山」（20 个 GIF：1 个基础待机、4 个随机待机、7 个点击互动、1 个拖拽和 7 个功能状态，含 6 段用户提供的官方动态素材）及「像素看山」（20 个同名空 GIF，待替换）。旧雾紫、黄衣、测试装扮已退役。素材与完整触发逻辑见 [动画状态](docs/design/ANIMATION-STATES.md)。正式分发前需核查角色授权。既有切换验证见 [装扮切换报告](docs/reports/outfit-switching.md)。
+
+**补齐像素看山：**在 `kanshan_pet/assets/characters/kanshan/outfits/pixel/animations/` 中逐一覆盖 20 个同名空 GIF，保留文件名；完整清单见 [动画状态](docs/design/ANIMATION-STATES.md)。全部替换后执行 `uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel` 校准，再重启应用检查效果。任何占位素材仍为空时不能启用该装扮；不需要重新编写交互逻辑。
 
 **新增装扮简明步骤（以 `winter` 为例）：**
 
@@ -113,42 +134,40 @@ kanshan_pet/assets/characters/kanshan/outfits/winter/
 
 **请保留根目录 `kanshan/animations/` 及同级 `manifest.json`。**它们仍用于“经典看山”、默认启动和新增装扮失效时的回退；新增装扮的素材放到各自的 `outfits/<outfit_id>/animations/`。
 
-**待机与偏好（04.3，已通过人工验收）：**在主窗口打开「待机设置」，可选择当前装扮的基础待机及清单中登记的待机变体，并开关自动待机小动作；当前选项会标明。正式 `classic` 装扮目前只有基础待机且没有小动作素材。偏好写在 Qt `AppLocalDataLocation/preferences.json`（Windows 为当前用户的本地应用数据目录），包含格式版本、活动装扮、待机序号和小动作开关。配置损坏或引用失效时启动回退并提示；损坏文件只在用户主动修改后备份为同目录的 `.corrupt-*` 文件，才尝试保存新配置。保存失败时本次会话仍生效，但重启可能不保留。验证记录见 [04.3 交付报告](docs/reports/pet-preferences.md)。
+**待机与偏好（04.3，已通过人工验收）：**在主窗口打开「待机设置」，可选择当前装扮的基础待机及清单中登记的待机变体，并开关自动待机小动作；当前选项会标明。正式 `classic` 装扮有 4 个一次性待机小动作，开启后每隔 25–50 秒随机播放一次；每轮不重复，功能状态和用户互动可打断待机小动作。偏好写在 Qt `AppLocalDataLocation/preferences.json`（Windows 为当前用户的本地应用数据目录），包含格式版本、活动装扮、待机序号和小动作开关。配置损坏或引用失效时启动回退并提示；损坏文件只在用户主动修改后备份为同目录的 `.corrupt-*` 文件，才尝试保存新配置。保存失败时本次会话仍生效，但重启可能不保留。验证记录见 [04.3 交付报告](docs/reports/pet-preferences.md)。
 
-点击“待机小动作”后，设置页会立即显示“已开启”或“已关闭”。如果显示“当前装扮没有待机小动作”，仍可保存开关偏好。要观察自动播放，请切换到配置了 `idle_actions` 的装扮，开启后等待清单设置的间隔。
+点击“待机小动作”后，设置页会立即显示“已开启”或“已关闭”。如果显示“当前装扮没有待机小动作”，仍可保存开关偏好。要观察自动播放，请切换到配置了 `idle_actions` 的装扮，开启后等待清单设置的最短间隔至其两倍之间的随机时长。
 
 改动后运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py tests/test_task_feedback.py`，再在 Windows 桌面检查动作、透明区域、点击拖拽和退出。更多实现与验收边界见 [03.5 交付记录](docs/reports/task-feedback.md)。
 
-窗口在自动测试中使用 Qt 的 offscreen 平台；Pet V0 的人工验收此前已由用户确认通过，本次不重复。平台和显示器配置等证据边界见 [Pet V0 报告](docs/reports/pet-v0.md)。
-
-运行基础检查：
+### 测试
 
 ```powershell
-uv lock --check
-uv sync --locked
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked pytest -q
+uv run --locked --all-packages pytest -q
 ```
 
-客户端包位于 `kanshan_pet/`，FastAPI 服务端包和独立依赖声明位于 `server/`。两者使用 uv workspace 和同一锁文件管理，但后续客户端发布配置不得把仅服务端需要的依赖打入桌面应用。
+最后一条命令包含服务端测试。修改依赖后另跑 `uv lock --check` 和 `uv sync --locked`。界面自动化使用 Qt offscreen 平台，Windows 原生窗口的结果记录在 [联合验收记录](docs/reports/windows-desktop-experience.md)。
 
 ## 项目文档
 
-- `AGENTS.md`：项目工程约束与协作纪律
-- `CONTEXT.md`：产品背景、术语和当前范围
-- `ROADMAP.md`：阶段目标与依赖
-- `docs/INDEX.md`：设计和技术文档入口
-- `docs/ARCHITECTURE.md`：已批准详细架构及尚未解决的验证项
-
-本仓库不包含知乎密钥、真实截图或用户 OCR 内容。客户端只在用户确认后把问题文本发给自有 FastAPI；知乎正式接口授权、额度和真实能力尚待核实，不能把本地替身验证当作官方能力验证。
+- [协作与工程约束](AGENTS.md)
+- [项目背景](CONTEXT.md)
+- [阶段路线图](ROADMAP.md)
+- [文档索引](docs/INDEX.md)
+- [架构与已有契约](docs/ARCHITECTURE.md)
+- [服务端运行与问答排查](server/README.md)
 
 ## 目录速查
 
-- `kanshan_pet/`：桌面客户端包；`__main__.py` 是启动入口，`app.py` 创建单个桌宠窗口，`application/app_controller.py` 持有应用级 OCRService，`ocr/service.py` 以 QProcess 管理独立 Worker，`ocr/worker_main.py` 加载并复用 RapidOCR 模型；当前 Worker 于应用启动时常驻，按需启动与空闲退出待开发。`ui/pet_window.py` 负责互动和关闭，`ui/animation_catalog.py` 与 `ui/animation_player.py` 负责素材校验和播放；`ui/edge_snap.py` 和 `ui/dialogue_*.py` 负责吸附与本地对话。
-- `server/kanshan_api/`：FastAPI 问答服务端、契约和供应商适配器；知乎正式接口能力仍待核实。
-- `tests/`：pytest 测试。
-- `docs/`：架构设计、技术路线和文档索引。
-- `pyproject.toml` / `server/pyproject.toml`：客户端/服务端依赖与工具配置；`uv.lock` 统一锁定解析结果。
+- `kanshan_pet/` 包含桌宠窗口、主窗口、截图、OCR 和本地历史。客户端入口为 `kanshan_pet/__main__.py`，`kanshan_pet/ui/windows_hotkey.py` 管理 Windows 全局键。
+- `server/kanshan_api/` 包含 FastAPI 服务、问答契约和供应商适配器。
+- `tests/` 包含客户端和服务端 pytest 测试。
+- `docs/` 包含架构、设计和验收记录。
+- `pyproject.toml` 与 `server/pyproject.toml` 声明各自依赖，`uv.lock` 锁定解析结果。
 
-完整目录职责见 `docs/ARCHITECTURE.md` 第 9 节。
+完整目录职责见 [架构文档](docs/ARCHITECTURE.md)。
+
+替换各装扮 GIF 后，运行 `uv run --locked python -m kanshan_pet.refresh_animation_assets` 自动校准全部素材的裁剪框、一次性动作播放上限并输出帧数和时长（不修改 GIF 原文件），然后重启桌宠。可添加 `--outfit pixel` 或 `--outfit classic` 只校准指定装扮；尚有空 GIF 的模板会被跳过。旧的 `refresh_feeding_assets` 命令仍可仅校准投喂素材。

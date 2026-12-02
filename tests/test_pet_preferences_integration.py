@@ -18,6 +18,10 @@ from tests.test_pet_window import StatefulController
 
 def make_root(tmp_path):
     root = make_character_root(tmp_path)
+    classic = root / "manifest.json"
+    classic_raw = json.loads(classic.read_text(encoding="utf-8"))
+    classic_raw.update(variants={}, idle_actions=[], idle_action_interval_ms=0)
+    classic.write_text(json.dumps(classic_raw), encoding="utf-8")
     folder = add_outfit(root, "winter")
     manifest = folder / "manifest.json"
     raw = json.loads(manifest.read_text(encoding="utf-8"))

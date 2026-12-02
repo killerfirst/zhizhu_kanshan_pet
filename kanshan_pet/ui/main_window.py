@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from .desktop_theme import WIDGET_STYLE
 from .idle_preference_picker import IdlePreferencePicker
+from .knowledge_notes_page import KnowledgeNotesPage
 from .outfit_picker import OutfitPicker
 from .screenshot_history_window import ScreenshotHistoryWindow
 
@@ -77,7 +78,11 @@ class MainWindow(QWidget):
         caption.setProperty("role", "muted")
         side.addWidget(caption)
         side.addSpacing(22)
-        for index, label in enumerate(("首页", "截图历史", "桌宠装扮", "待机设置")):
+        feeding = getattr(getattr(pet, "_app_controller", None), "feeding_controller", None)
+        pages = ["首页", "截图历史", "桌宠装扮", "待机设置"]
+        if feeding is not None:
+            pages.append("知识笔记")
+        for index, label in enumerate(pages):
             button = QPushButton(label, sidebar)
             button.setCheckable(True)
             button.setProperty("role", "nav")
@@ -108,12 +113,20 @@ class MainWindow(QWidget):
         self.hotkey_status.setProperty("role", "muted")
         self.hotkey_status.setWordWrap(True)
         home.addWidget(self.hotkey_status)
+        self.conversation_status = QLabel(self)
+        self.conversation_status.setWordWrap(True)
+        self.conversation_status.setProperty("role", "muted")
+        self.conversation_status.hide()
+        home.addWidget(self.conversation_status)
 
         history_page = self._page("截图历史")
         self.history = None
         if history is not None:
-            self.history = ScreenshotHistoryWindow(history, embedded=True)
+            self.history = ScreenshotHistoryWindow(history, embedded=True, feeding=feeding)
             history_page.addWidget(self.history, 1)
+            if feeding is not None:
+                self.history.drag_started.connect(pet._start_feeding_drag)
+                self.history.drag_finished.connect(pet._finish_feeding_drag)
         else:
             history_page.addWidget(QLabel("截图历史暂不可用"))
             history_page.addStretch()
@@ -126,6 +139,11 @@ class MainWindow(QWidget):
         self.idle_picker.idle_variant_selected.connect(pet.select_idle_variant)
         self.idle_picker.idle_actions_toggled.connect(pet.set_idle_actions_enabled)
         self._add_settings_page("待机设置", self.idle_picker)
+        self.notes = None
+        if feeding is not None:
+            notes = self._page("知识笔记")
+            self.notes = KnowledgeNotesPage(history, feeding, self)
+            notes.addWidget(self.notes, 1)
         self._nav.button(0).setChecked(True)
 
         layout = QHBoxLayout(self)

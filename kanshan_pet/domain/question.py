@@ -64,6 +64,10 @@ class QuestionContextDraft(BaseModel):
 
 
 class QuestionContext(QuestionContextDraft):
+    material: str = ""
+    intent: str = ""
+    question: str = ""
+
     @field_validator("text")
     @classmethod
     def require_non_empty_text(cls, value: str) -> str:

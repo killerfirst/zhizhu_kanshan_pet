@@ -28,10 +28,10 @@ def configured_pack(tmp_path: Path, *, variants=None, idle_actions=None, interva
     return manifest
 
 
-def test_default_character_pack_loads_seven_decodable_actions():
-    from kanshan_pet.ui.animation_catalog import load_catalog
+def test_default_character_pack_loads_ten_decodable_actions():
+    from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST, load_classic_catalog
 
-    catalog = load_catalog()
+    catalog = load_classic_catalog(DEFAULT_MANIFEST)
     assert catalog.display_size == 128
     assert set(catalog.animations) == {
         "idle",
@@ -41,6 +41,9 @@ def test_default_character_pack_loads_seven_decodable_actions():
         "thinking",
         "answering",
         "error",
+        "feeding_wait",
+        "feeding_thinking",
+        "feeding_celebrate",
     }
     assert catalog.animations["clicked"].repeat is False
     assert catalog.animations["idle"].repeat is True
@@ -49,6 +52,9 @@ def test_default_character_pack_loads_seven_decodable_actions():
     assert catalog.animations["thinking"].repeat is True
     assert catalog.animations["answering"].repeat is False
     assert catalog.animations["error"].repeat is False
+    assert catalog.animations["feeding_wait"].repeat is True
+    assert catalog.animations["feeding_thinking"].repeat is True
+    assert catalog.animations["feeding_celebrate"].repeat is False
     for spec in catalog.animations.values():
         reader = QImageReader(str(spec.path))
         assert reader.canRead()
@@ -60,9 +66,16 @@ def test_default_character_pack_loads_seven_decodable_actions():
 
 
 def test_every_gif_frame_fits_its_configured_visible_box(qt_app):
-    from kanshan_pet.ui.animation_catalog import load_catalog
+    from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST, load_classic_catalog
 
-    for spec in load_catalog().animations.values():
+    catalog = load_classic_catalog(DEFAULT_MANIFEST)
+    specs = [
+        *catalog.animations.values(),
+        *catalog.variants["clicked"],
+        *catalog.idle_actions,
+    ]
+    assert len(specs) == 20
+    for spec in specs:
         reader = QImageReader(str(spec.path))
         for _ in range(reader.imageCount()):
             image = reader.read()
@@ -71,13 +84,37 @@ def test_every_gif_frame_fits_its_configured_visible_box(qt_app):
             assert spec.source_box.contains(visible), spec.path.name
 
 
+def test_refresh_feeding_assets_updates_crop_without_touching_gif(qt_app, tmp_path):
+    from kanshan_pet.refresh_feeding_assets import refresh
+    from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST
+
+    directory = tmp_path / "animations"
+    directory.mkdir()
+    source = DEFAULT_MANIFEST.parent / "animations" / "feeding_thinking.gif"
+    target = directory / source.name
+    shutil.copyfile(source, target)
+    original = target.read_bytes()
+    manifest = tmp_path / "feeding.json"
+    manifest.write_text(
+        json.dumps(
+            {"feeding_thinking": {"file": target.name, "source_box": [0, 0, 1, 1], "repeat": True}}
+        ),
+        encoding="utf-8",
+    )
+    assert refresh(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    assert raw["feeding_thinking"]["source_box"] != [0, 0, 1, 1]
+    assert raw["feeding_thinking"]["repeat"] is True
+    assert target.read_bytes() == original
+
+
 def test_provided_task_gifs_have_transparent_corners_and_bounded_reactions(qt_app):
     from kanshan_pet.ui.animation_catalog import load_catalog
 
     catalog = load_catalog()
     expected = {
         "reading": (12, True),
-        "thinking": (8, True),
+        "thinking": (12, True),
         "answering": (12, False),
         "error": (12, False),
     }
@@ -226,7 +263,7 @@ def test_catalog_rejects_looping_idle_action(tmp_path):
 
     manifest = configured_pack(
         tmp_path,
-        idle_actions=[{"file": "idle.gif", "repeat": True, "source_box": [41, 43, 233, 351]}],
+        idle_actions=[{"file": "idle.gif", "repeat": True, "source_box": [74, 54, 183, 261]}],
         interval=30,
     )
     with pytest.raises(ValueError, match="idle actions"):
@@ -366,11 +403,40 @@ def test_v2_feeding_states_play_and_release_movie(qt_app, tmp_path):
         qt_app.processEvents()
         assert player.active_name == "feeding_wait"
         assert player.is_playing
-        assert player.play("chewing", catalog.animations["chewing"])
-        assert finished.wait(2000)
-        assert finished.at(0)[0] == "chewing"
+        assert player.play("feeding_thinking", catalog.animations["feeding_thinking"])
+        assert player.active_name == "feeding_thinking"
+        assert player.play("feeding_celebrate", catalog.animations["feeding_celebrate"])
+        assert finished.wait(3000)
+        assert finished.at(0)[0] == "feeding_celebrate"
         assert not player.is_playing
     finally:
         player.stop()
     assert not player._end_of_cycle.isActive()
     assert not player._watchdog.isActive()
+
+
+def test_new_feeding_gifs_have_transparency_and_bounded_celebration(qt_app):
+    from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST
+    from kanshan_pet.ui.outfit_catalog_loader import OutfitCatalogLoader
+
+    catalog = OutfitCatalogLoader(DEFAULT_MANIFEST.parent).load("classic")
+    for name in ("feeding_wait", "feeding_thinking", "feeding_celebrate"):
+        spec = catalog.animations[name]
+        reader = QImageReader(str(spec.path))
+        duration = 0
+        bottom_edges = []
+        for _ in range(reader.imageCount()):
+            image = reader.read()
+            assert not image.isNull()
+            assert image.pixelColor(0, 0).alpha() == 0
+            visible = QRegion(QBitmap.fromImage(image.createAlphaMask())).boundingRect()
+            assert spec.source_box.contains(visible)
+            bottom_edges.append(visible.bottom())
+            duration += reader.nextImageDelay()
+        if name == "feeding_celebrate":
+            assert not spec.repeat
+            assert duration == spec.max_duration_ms == 1800
+        else:
+            assert spec.repeat
+            if name == "feeding_wait":
+                assert max(bottom_edges) - min(bottom_edges) >= 10

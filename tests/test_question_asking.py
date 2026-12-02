@@ -255,3 +255,66 @@ def test_new_capture_cancels_old_long_wait_lifecycle(qt_app):
     assert not controller._long_wait_timer.isActive()
     assert knowledge.cancelled == [str(old_task)]
     assert controller.continue_wait(old_task) is False
+
+
+def test_follow_up_keeps_confirmed_context_and_discards_late_responses(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    session = _review_ready(controller, capture, ocr)
+    turns = []
+    controller.turn_completed.connect(lambda _session, turn: turns.append(turn))
+    controller.confirm_and_ask(
+        session, QuestionContext(source_task_id=session, text="已确认材料", material="已确认材料")
+    )
+    knowledge.answer_ready.emit(str(session), Answer(task_id=session, text="首轮回答"))
+    preview = controller.preview_follow_up(session, "补充定义")
+    assert "已确认材料" in preview and "首轮回答" in preview
+    assert len(knowledge.requests) == 1
+    assert controller.ask_follow_up(session, "补充定义")
+    assert knowledge.requests[-1][0].text == preview
+    cancelled_id = knowledge.requests[-1][1]
+    assert controller.cancel(session)
+    assert controller.state is TaskState.ANSWER_READY
+    assert knowledge.cancelled[-1] == str(cancelled_id)
+    assert controller.ask_follow_up(session, "补充定义")
+    current_id = knowledge.requests[-1][1]
+    assert current_id != cancelled_id
+    knowledge.answer_ready.emit(str(cancelled_id), Answer(task_id=cancelled_id, text="过期回答"))
+    assert controller.state is TaskState.ASK_PENDING
+    knowledge.answer_ready.emit(str(current_id), Answer(task_id=current_id, text="正确回答"))
+    assert [turn.answer for turn in turns] == ["首轮回答", "正确回答"]
+    assert "正确回答" in controller.preview_follow_up(session, "给例子")
+    assert controller.ask_follow_up(session, "给例子")
+    old_request = knowledge.requests[-1][1]
+    controller.begin_capture()
+    knowledge.answer_ready.emit(str(old_request), Answer(task_id=old_request, text="旧会话回答"))
+    assert controller.state is TaskState.CAPTURING
+    assert len(turns) == 2
+
+
+def test_follow_up_failure_allows_retry_and_keeps_all_completed_turns(qt_app):
+    controller, capture, ocr, knowledge = _setup()
+    session = _review_ready(controller, capture, ocr)
+    controller.confirm_and_ask(session, QuestionContext(source_task_id=session, text="解释概率"))
+    knowledge.answer_ready.emit(str(session), Answer(task_id=session, text="首轮回答"))
+    assert controller.ask_follow_up(session, "可以展开吗？")
+    failed_id = knowledge.requests[-1][1]
+    knowledge.failed.emit(str(failed_id), RuntimeError("synthetic failure"))
+    assert controller.state is TaskState.ANSWER_READY
+    assert controller.can_follow_up
+    for i in range(25):
+        assert controller.ask_follow_up(session, f"问题 {i + 1}")
+        assert not controller.can_follow_up
+        assert not controller.ask_follow_up(session, "不要重复发送")
+        request_id = knowledge.requests[-1][1]
+        knowledge.answer_ready.emit(
+            str(request_id), Answer(task_id=request_id, text=f"第{i + 1}次中文回答" * 150)
+        )
+    assert controller.can_follow_up
+    assert len(controller.conversation_turns) == 26
+    assert controller.conversation_turns[0].answer == "首轮回答"
+    assert controller.conversation_turns[-1].question == "问题 25"
+    assert len({request_id for _, request_id in knowledge.requests}) == 27
+    payload = controller.preview_follow_up(session, "下一次")
+    assert "问题 25" in payload and "第25次中文回答" in payload
+    assert "解释概率" in payload and "下一次" in payload
+    assert len(payload) <= 4000

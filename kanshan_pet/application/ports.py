@@ -9,7 +9,12 @@ from typing import Protocol
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QImage
 
-from kanshan_pet.domain.history import ScreenshotHistoryItem, ScreenshotId
+from kanshan_pet.domain.history import (
+    KnowledgeNote,
+    QuestionTurn,
+    ScreenshotHistoryItem,
+    ScreenshotId,
+)
 
 
 @dataclass(frozen=True)
@@ -45,13 +50,30 @@ class HistoryRepository(Protocol):
     """Application port for screenshot metadata and its corresponding original."""
 
     def save_screenshot(
-        self, image: QImage, captured_at: datetime | None = None
+        self,
+        image: QImage,
+        captured_at: datetime | None = None,
+        screenshot_id: ScreenshotId | None = None,
     ) -> ScreenshotId: ...
 
-    def list_screenshots(self, limit: int = 100) -> tuple[ScreenshotHistoryItem, ...]: ...
+    def list_screenshots(
+        self, limit: int = 100, query: str = ""
+    ) -> tuple[ScreenshotHistoryItem, ...]: ...
 
     def load_original(self, screenshot_id: ScreenshotId) -> QImage | None: ...
 
     def delete_screenshot(self, screenshot_id: ScreenshotId) -> bool: ...
+
+    def save_turn(self, screenshot_id: ScreenshotId, turn: QuestionTurn) -> None: ...
+
+    def load_turns(self, screenshot_id: ScreenshotId) -> tuple[QuestionTurn, ...]: ...
+
+    def has_note(self, source_digest: str) -> bool: ...
+
+    def save_note(self, note_id: str, text: str, source_digest: str) -> None: ...
+
+    def list_notes(self) -> tuple[KnowledgeNote, ...]: ...
+
+    def delete_note(self, note_id: str) -> bool: ...
 
     def close(self) -> None: ...

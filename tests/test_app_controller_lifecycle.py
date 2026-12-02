@@ -43,6 +43,8 @@ class FakeOCRService(QObject):
 
 class FakeHistoryController(QObject):
     shutdown_complete = Signal()
+    completed = Signal(str, str, object)
+    operation_failed = Signal(str, str)
 
     def __init__(self):
         super().__init__()

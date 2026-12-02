@@ -11,13 +11,16 @@ from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 
 from kanshan_pet.application.ports import HistoryRepository
-from kanshan_pet.domain.history import ScreenshotId
+from kanshan_pet.domain.history import QuestionTurn, ScreenshotId
 
 
 class _HistoryWorker(QObject):
     ready = Signal()
     saved = Signal(object)
     listed = Signal(object)
+    searched = Signal(str, object)
+    completed = Signal(str, str, object)
+    operation_failed = Signal(str, str)
     thumbnail_ready = Signal(object, object)
     loaded = Signal(object, object)
     deleted = Signal(object, bool)
@@ -48,24 +51,40 @@ class _HistoryWorker(QObject):
     def save(self, request: object) -> None:
         try:
             self._require_repository()
-            image, captured_at = request
-            self.saved.emit(self._repository.save_screenshot(image, captured_at))
+            image, captured_at, screenshot_id = request
+            self.saved.emit(self._repository.save_screenshot(image, captured_at, screenshot_id))
         except Exception as exc:
             self.failed.emit("save", str(exc))
 
-    @Slot(int)
-    def list(self, limit: int) -> None:
+    @Slot(int, str, str)
+    def list(self, limit: int, query: str, request_id: str) -> None:
         self._thumbnail_timer.stop()
         self._pending_thumbnails.clear()
         try:
             self._require_repository()
-            items = self._repository.list_screenshots(limit)
-            self.listed.emit(items)
+            items = self._repository.list_screenshots(limit, query)
+            if request_id:
+                self.searched.emit(request_id, items)
+            else:
+                self.listed.emit(items)
             self._pending_thumbnails.extend(item.id for item in items)
             if self._pending_thumbnails:
                 self._thumbnail_timer.start(0)
         except Exception as exc:
-            self.failed.emit("list", str(exc))
+            if request_id:
+                self.operation_failed.emit("search", request_id)
+            else:
+                self.failed.emit("list", str(exc))
+
+    @Slot(str, str, object)
+    def run_operation(self, name: str, request_id: str, operation: object) -> None:
+        try:
+            self._require_repository()
+            result = operation(self._repository)
+        except Exception:
+            self.operation_failed.emit(name, request_id)
+        else:
+            self.completed.emit(name, request_id, result)
 
     @Slot()
     def _make_thumbnail(self) -> None:
@@ -132,6 +151,9 @@ class HistoryController(QObject):
     ready = Signal()
     screenshot_saved = Signal(object)
     screenshots_listed = Signal(object)
+    screenshots_searched = Signal(str, object)
+    completed = Signal(str, str, object)
+    operation_failed = Signal(str, str)
     thumbnail_ready = Signal(object, object)
     original_loaded = Signal(object, object)
     screenshot_deleted = Signal(object, bool)
@@ -139,7 +161,8 @@ class HistoryController(QObject):
     shutdown_complete = Signal()
 
     _save_requested = Signal(object)
-    _list_requested = Signal(int)
+    _list_requested = Signal(int, str, str)
+    _operation_requested = Signal(str, str, object)
     _load_requested = Signal(str)
     _delete_requested = Signal(str)
     _shutdown_requested = Signal()
@@ -157,12 +180,16 @@ class HistoryController(QObject):
         self._thread.started.connect(self._worker.initialize)
         self._save_requested.connect(self._worker.save)
         self._list_requested.connect(self._worker.list)
+        self._operation_requested.connect(self._worker.run_operation)
         self._load_requested.connect(self._worker.load)
         self._delete_requested.connect(self._worker.delete)
         self._shutdown_requested.connect(self._worker.shutdown)
         self._worker.ready.connect(self.ready)
         self._worker.saved.connect(self.screenshot_saved)
         self._worker.listed.connect(self.screenshots_listed)
+        self._worker.searched.connect(self.screenshots_searched)
+        self._worker.completed.connect(self.completed)
+        self._worker.operation_failed.connect(self.operation_failed)
         self._worker.thumbnail_ready.connect(self.thumbnail_ready)
         self._worker.loaded.connect(self.original_loaded)
         self._worker.deleted.connect(self.screenshot_deleted)
@@ -172,13 +199,54 @@ class HistoryController(QObject):
         self._thread.start()
         self._closing = False
 
-    def save_screenshot(self, image: QImage, captured_at: datetime | None = None) -> None:
+    def save_screenshot(
+        self,
+        image: QImage,
+        captured_at: datetime | None = None,
+        screenshot_id: ScreenshotId | None = None,
+    ) -> None:
         if not self._closing:
-            self._save_requested.emit((image.copy(), captured_at))
+            self._save_requested.emit((image.copy(), captured_at, screenshot_id))
 
     def list_screenshots(self, limit: int = 100) -> None:
         if not self._closing:
-            self._list_requested.emit(limit)
+            self._list_requested.emit(limit, "", "")
+
+    def search_screenshots(self, query: str, request_id: str, limit: int = 100) -> None:
+        if not self._closing:
+            self._list_requested.emit(limit, query, request_id)
+
+    def save_turn(self, screenshot_id: ScreenshotId, turn: QuestionTurn) -> None:
+        self._run(
+            "save_turn", screenshot_id.value, lambda repo: repo.save_turn(screenshot_id, turn)
+        )
+
+    def load_turns(
+        self, screenshot_id: ScreenshotId, request_id: str, *, for_feeding: bool = False
+    ) -> None:
+        self._run(
+            "feed_turns" if for_feeding else "load_turns",
+            request_id,
+            lambda repo: repo.load_turns(screenshot_id),
+        )
+
+    def check_note(self, request_id: str, source_digest: str) -> None:
+        self._run("check_note", request_id, lambda repo: repo.has_note(source_digest))
+
+    def save_note(self, note_id: str, text: str, source_digest: str) -> None:
+        self._run("save_note", note_id, lambda repo: repo.save_note(note_id, text, source_digest))
+
+    def list_notes(self, request_id: str) -> None:
+        self._run("list_notes", request_id, lambda repo: repo.list_notes())
+
+    def delete_note(self, note_id: str) -> None:
+        self._run("delete_note", note_id, lambda repo: repo.delete_note(note_id))
+
+    def _run(
+        self, name: str, request_id: str, operation: Callable[[HistoryRepository], object]
+    ) -> None:
+        if not self._closing:
+            self._operation_requested.emit(name, request_id, operation)
 
     def load_original(self, screenshot_id: ScreenshotId) -> None:
         if not self._closing:

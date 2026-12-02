@@ -311,7 +311,11 @@ class QuestionPanel(QDialog):
             return
         try:
             context = QuestionContext(
-                source_task_id=self._source_task_id, text=self._composed_text()
+                source_task_id=self._source_task_id,
+                text=self._composed_text(),
+                material=self.current_text.strip(),
+                intent=self._selected_intent.value if self._selected_intent else "",
+                question=self.supplement_editor.toPlainText().strip(),
             )
         except ValidationError:
             self.show_ask_error("问题不能为空，且不能超过 4000 个字符；请缩短文本后重试。")

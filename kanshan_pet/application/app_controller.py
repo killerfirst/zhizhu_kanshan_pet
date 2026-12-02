@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from PySide6.QtCore import QObject, QStandardPaths, Signal
 
+from kanshan_pet.application.feeding_controller import FeedingController
 from kanshan_pet.application.history_controller import HistoryController
 from kanshan_pet.application.question_controller import QuestionController
 from kanshan_pet.capture.capture_service import CaptureService
+from kanshan_pet.domain.history import QuestionTurn, ScreenshotId
 from kanshan_pet.domain.question import QuestionContext
 from kanshan_pet.domain.task import TaskId
 from kanshan_pet.infrastructure.history.sqlite_history_repository import (
@@ -51,6 +54,9 @@ class AppController(QObject):
             history_controller = HistoryController(location, SqliteHistoryRepository, parent=self)
         self.history_controller = history_controller
         self.knowledge_client = knowledge_client or KnowledgeClient(parent=self)
+        self.feeding_controller = FeedingController(
+            self.history_controller, self.knowledge_client, self
+        )
         self.question_controller = QuestionController(
             self.capture_service,
             self.ocr_service,
@@ -61,6 +67,7 @@ class AppController(QObject):
         self.question_controller.no_text_detected.connect(self.no_text_detected)
         self.question_controller.failed.connect(self.failed)
         self.question_controller.capture_completed.connect(self._archive_capture)
+        self.question_controller.turn_completed.connect(self._archive_turn)
         self.question_controller.answer_ready.connect(self.answer_ready)
         self.question_controller.state_changed.connect(self.state_changed)
         self.question_controller.long_wait_prompt.connect(self.long_wait_prompt)
@@ -75,9 +82,15 @@ class AppController(QObject):
         self._history_shutdown_finished = False
         self._knowledge_shutdown_finished = False
 
-    def _archive_capture(self, _task_id: str, frame) -> None:
+    def _archive_capture(self, task_id: str, frame) -> None:
         if not self._closed:
-            self.history_controller.save_screenshot(frame.image, datetime.now(UTC))
+            self.history_controller.save_screenshot(
+                frame.image, datetime.now(UTC), ScreenshotId(UUID(task_id).hex)
+            )
+
+    def _archive_turn(self, task_id: str, turn: QuestionTurn) -> None:
+        if not self._closed:
+            self.history_controller.save_turn(ScreenshotId(UUID(task_id).hex), turn)
 
     def start(self) -> None:
         if self._started or self._closed:
@@ -107,6 +120,7 @@ class AppController(QObject):
         if self._closed:
             return
         self._closed = True
+        self.feeding_controller.shutdown()
         self.question_controller.shutdown()
         self.capture_service.shutdown()
         self.ocr_service.shutdown()

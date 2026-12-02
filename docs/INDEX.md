@@ -10,7 +10,7 @@
 | [../CONTEXT.md](../CONTEXT.md) | 产品背景、流程术语和当前状态 | 需要理解领域语义时 |
 | [../ROADMAP.md](../ROADMAP.md) | 当前功能开发路线与阶段进度：问答体验、装扮与菜单、连续问答和交付 | 规划后续实现或检查进度时 |
 | [design/OUTFIT-PACK.md](design/OUTFIT-PACK.md) | 04.1 v1/v2 装扮包目录、manifest、校验与同装扮回退契约 | 制作装扮素材或实施 04.2 切换时 |
-| [design/ANIMATION-STATES.md](design/ANIMATION-STATES.md) | 九种逻辑动画状态、循环规则与投喂素材预留 | 修改状态映射或准备 GIF 时 |
+| [design/ANIMATION-STATES.md](design/ANIMATION-STATES.md) | 经典包 20 个 GIF、三类动画调度、随机与优先级规则 | 修改状态映射或准备 GIF 时 |
 | [../.scratch/dress-up pack/SPEC.md](../.scratch/dress-up%20pack/SPEC.md) | 已批准的 04.1 需求范围与验收标准 | 审查装扮包格式时 |
 | [../.scratch/dress-up pack/PLAN.md](../.scratch/dress-up%20pack/PLAN.md) | 已批准的 04.1 TDD 实施顺序、文件及验证计划 | 恢复或审查 04.1 实施时 |
 | [../.scratch/dress-up pack/REUSE.md](../.scratch/dress-up%20pack/REUSE.md) | 04.1 外部参考与本项目动画代码复用分类 | 核查来源、许可与复用边界时 |
@@ -22,6 +22,7 @@
 | [../.scratch/dressup-change/HANDOFF.md](../.scratch/dressup-change/HANDOFF.md) | 04.2 实际修改、测试、限制与用户验收结论 | 恢复或核对装扮切换时 |
 | [reports/outfit-switching.md](reports/outfit-switching.md) | 04.2 代码、自动化、资源测量、用户验收确认与证据边界 | 审查装扮切换交付时 |
 | [reports/windows-desktop-experience.md](reports/windows-desktop-experience.md) | 04.4–04.6 Windows 联合走查、装扮来源及验收边界 | 体验主窗口、截图快捷键、历史缩略图与新装扮时 |
+| [reports/phase05-history-and-feeding.md](reports/phase05-history-and-feeding.md) | 05.1–05.5 追问、历史、投喂及动画重制验证与用户验收结论 | 验收 Phase 05 或核对旧库升级和数据规则时 |
 | [../.scratch/preference/SPEC.md](../.scratch/preference/SPEC.md) | 已批准的 04.3 待机与偏好需求、非目标及验收标准 | 审查 04.3 范围时 |
 | [../.scratch/preference/REUSE.md](../.scratch/preference/REUSE.md) | 已批准的 04.3 开源源码研究、差异与复用分类 | 核查复用边界时 |
 | [../.scratch/preference/PLAN.md](../.scratch/preference/PLAN.md) | 已批准的 04.3 测试先行实施顺序和接口 | 核对实施与验证时 |

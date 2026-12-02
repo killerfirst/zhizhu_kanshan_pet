@@ -19,7 +19,7 @@ assets/characters/kanshan/
 
 ## v2 manifest
 
-以下示例展示最小三核心状态；GIF 必须真实放入示例目录。四个任务状态与两个投喂素材状态按需加入 `animations`。
+以下示例展示最小三核心状态；GIF 必须真实放入示例目录。四个任务状态与可选投喂素材状态按需加入 `animations`（`feeding_wait`、`feeding_thinking`、`feeding_celebrate`；旧 `chewing` 仍兼容但内置包已移除引用）。
 
 ```json
 {
@@ -48,7 +48,7 @@ assets/characters/kanshan/
 | 动画项 `repeat` | 布尔值。等待/持续状态为 `true`，一次性状态为 `false`；具体见状态表。 |
 | 动画项 `max_duration_ms` | 非负整数；`repeat=false` 时必须为正，作为一次性动作的有界播放时长。 |
 | `variants` | 可选映射：已有状态名到动画项列表。变体与主状态 `repeat` 相同，路径/裁剪/时长规则相同。 |
-| `idle_actions`、`idle_action_interval_ms` | 可选一次性待机小动作列表及非负整数间隔；列表非空时间隔必须为正，所有动作 `repeat=false`。 |
+| `idle_actions`、`idle_action_interval_ms` | 可选一次性待机小动作列表及非负整数最短间隔；列表非空时间隔必须为正，实际等待在该值至两倍之间随机抽取，所有动作 `repeat=false`。 |
 
 v2 当前没有 `preview` 字段，也没有活动包索引或安装元数据。后续若要加入，应先审查格式兼容影响。
 
@@ -57,3 +57,15 @@ v2 当前没有 `preview` 字段，也没有活动包索引或安装元数据。
 `load_catalog(manifest, expected_display_size=128)` 返回 `CharacterCatalog`，包含 `outfit_id`、`display_name`、尺寸与已校验动画。`resolve_animation(catalog, state)` 只访问传入的 catalog：核心状态直接取得；缺少可选状态时返回该包 `idle`；未知状态抛 `ValueError`。任何清单字段、必选动画、路径、GIF 或裁剪框无效时，整包加载失败并给出原因，不返回半套。播放开始后素材被删除/破坏时，现有 `PetWindow` 失败路径尝试同包 `idle`，该待机也不可用时显示原有占位角色。
 
 当前 v1 的三个核心、四个任务状态和已有 `variants/idle_actions` 保持原有含义。04.1 不改变当前活动装扮、不触发投喂，也不更改问答或历史数据。
+
+## 素材替换与像素装扮
+
+经典装扮现有 20 个 GIF（完整文件名与调度见 [动画状态](ANIMATION-STATES.md)）。`outfits/pixel/` 已准备相同命名的空 GIF 和 v2 清单，「像素看山」在所有占位素材替换前不可用；不含清单的目录不视为装扮。
+
+将真实 GIF 逐一覆盖对应文件后，在项目根目录运行：
+
+```powershell
+uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel
+```
+
+校准工具测量所有帧的可见范围与播放时间，更新裁剪框和一次性动作时限，不改 GIF 内容；仍有空文件的装扮会整体跳过。经典装扮素材更换后可使用 `--outfit classic`，也可省略参数校准所有完整装扮。更换后重启桌宠，检查装扮可用性及动画衔接。

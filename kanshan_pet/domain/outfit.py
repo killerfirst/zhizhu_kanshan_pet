@@ -9,7 +9,16 @@ from PySide6.QtCore import QRect
 
 CORE_STATES = frozenset({"idle", "clicked", "dragging"})
 OPTIONAL_STATES = frozenset(
-    {"reading", "thinking", "answering", "error", "feeding_wait", "chewing"}
+    {
+        "reading",
+        "thinking",
+        "answering",
+        "error",
+        "feeding_wait",
+        "feeding_thinking",
+        "feeding_celebrate",
+        "chewing",
+    }
 )
 
 
@@ -36,4 +45,9 @@ def resolve_animation(catalog: CharacterCatalog, state: str) -> AnimationSpec:
     """Find a known state inside this catalog, falling back to its own idle."""
     if state not in CORE_STATES | OPTIONAL_STATES:
         raise ValueError(f"unknown animation state: {state}")
-    return catalog.animations.get(state, catalog.animations["idle"])
+    fallback = (
+        catalog.animations.get("thinking", catalog.animations["idle"])
+        if state == "feeding_thinking"
+        else catalog.animations["idle"]
+    )
+    return catalog.animations.get(state, fallback)
