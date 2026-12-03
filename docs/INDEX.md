@@ -3,7 +3,7 @@
 | 文档 | 用途 | 何时阅读 |
 |---|---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Phase 00 详细架构与 Phase 03/04 约束；03.3、03.4 已获用户人工验收，其余项目按文内状态标注 | 实施核心模块前及处理未决选择时 |
-| [PRD.md](PRD.md) | 产品目标及获批需求；含边缘吸附、角色对话、OCR 质量反馈和待实施的 OCR 空闲释放要求 | 评估产品范围或新增需求时 |
+| [PRD.md](PRD.md) | 产品目标及获批需求；含边缘吸附、角色对话、OCR 质量反馈和OCR 空闲释放要求 | 评估产品范围或新增需求时 |
 | [TECH-STACK.md](TECH-STACK.md) | 已选技术路线与模块责任边界；部分服务能力仍待核实 | 讨论依赖、平台能力、部署与打包选择时 |
 | [../README.md](../README.md) | 仓库概览、环境准备和常用运行/检查命令 | 新成员首次进入仓库 |
 | [../server/README.md](../server/README.md) | 服务端启动、Secret 配置与问答失败诊断代码的排查步骤 | 运行知识服务或处理 502/504 时 |
@@ -84,7 +84,7 @@
 | [reuse/pet-edge-dialogue.md](reuse/pet-edge-dialogue.md) | 上游气泡定位函数的实际适配、版权及边界 | 修改气泡定位或检查第三方复用时 |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 已导入第三方源码的版权与许可索引 | 分发或审查代码复用时 |
 | [adr/0001-pet-dialogue-window.md](adr/0001-pet-dialogue-window.md) | 已批准的对话框窗口所有权和问答展示边界 | 修改桌宠对话架构时 |
-| [adr/0003-ocr-idle-lifecycle.md](adr/0003-ocr-idle-lifecycle.md) | 已批准、待实施的 OCR 按需启动与空闲退出决策及验证门槛 | 修改 OCR 进程生命周期或配置时 |
+| [adr/0003-ocr-idle-lifecycle.md](adr/0003-ocr-idle-lifecycle.md) | OCR 按需启动与空闲退出决策、实施实测及待验收边界 | 修改 OCR 进程生命周期或配置时 |
 
 项目稳定规则见仓库根目录 `AGENTS.md`。`ARCHITECTURE.md` 已通过 Phase 00 审查；其中标明的未决事项仍需验证或另行批准。
 

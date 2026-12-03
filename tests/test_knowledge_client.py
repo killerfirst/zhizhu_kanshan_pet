@@ -338,3 +338,30 @@ def test_knowledge_client_cancel_closes_in_flight_transport_without_late_result(
     assert _wait(closed, client.closed)
     assert answers.count() == 0
     assert failures.count() == 0
+
+
+def test_non_object_http_error_emits_failure_and_allows_retry(qt_app):
+    replies = iter((httpx.Response(502, json=[]), httpx.Response(502, json={"error": "bad"})))
+    client = KnowledgeClient(transport=httpx.MockTransport(lambda _: next(replies)))
+    failures = QSignalSpy(client.failed)
+    try:
+        assert client.ask(_context())
+        assert _wait(failures, client.failed)
+        assert failures.at(0)[1].code == "knowledge_service_error"
+        retry = QSignalSpy(client.failed)
+        assert client.ask(_context())
+        assert _wait(retry, client.failed)
+        assert failures.count() == 2
+    finally:
+        _finish(client, QSignalSpy(client.closed))
+
+
+
+def test_malformed_http_error_payload_maps_without_raising(qt_app):
+    from kanshan_pet.infrastructure.knowledge_client import _service_error
+
+    for payload in (None, [], "sensitive body", {"error": ["secret"]}):
+        error = _service_error(payload)
+        assert error.code == "knowledge_service_error"
+        assert not error.retryable
+        assert "sensitive" not in str(error) and "secret" not in str(error)

@@ -62,3 +62,23 @@ def test_thumbnails_are_derived_and_deleted_with_original(qt_app, tmp_path):
         controller.shutdown()
         QTimer.singleShot(3000, loop.quit)
         loop.exec()
+
+
+def test_history_close_failure_still_finishes_thread_and_releases_worker(qt_app, tmp_path):
+    class CloseFailure(SqliteHistoryRepository):
+        def close(self):
+            super().close()
+            raise OSError("synthetic close error")
+
+    controller = HistoryController(tmp_path, CloseFailure)
+    errors = []
+    controller.failed.connect(lambda *args: errors.append(args))
+    observed = []
+    loop = QEventLoop()
+    controller.shutdown_complete.connect(lambda: (observed.append(True), loop.quit()))
+    controller.shutdown()
+    QTimer.singleShot(5000, loop.quit)
+    loop.exec()
+    assert observed == [True]
+    assert errors == [("close", "synthetic close error")]
+    assert not controller._thread.isRunning()

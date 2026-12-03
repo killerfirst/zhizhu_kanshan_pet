@@ -132,3 +132,27 @@ def test_stale_ocr_result_cannot_replace_current_task(qt_app):
     assert no_text_feedback == []
     assert controller.task_id == current_task
     assert controller.state is TaskState.REVIEW_REQUIRED
+
+
+def test_duplicate_capture_completion_does_not_duplicate_ocr_or_persistence(qt_app):
+    controller, capture, ocr = _controller()
+    controller.begin_capture()
+    archived = []
+    controller.capture_completed.connect(lambda *args: archived.append(args))
+    image = QImage(4, 4, QImage.Format.Format_RGB32)
+    outcome = CaptureCompleted(ImageFrame(image, image.rect()))
+    capture.handles[0].completed.emit(outcome)
+    capture.handles[0].completed.emit(outcome)
+    assert len(ocr.requests) == len(archived) == 1
+
+
+def test_ocr_submission_refusal_without_signal_leaves_waiting_state(qt_app):
+    controller, capture, ocr = _controller()
+    ocr.recognize = lambda *_args: False
+    task = controller.begin_capture()
+    failures = []
+    controller.failed.connect(lambda *args: failures.append(args))
+    image = QImage(4, 4, QImage.Format.Format_RGB32)
+    capture.handles[0].completed.emit(CaptureCompleted(ImageFrame(image, image.rect())))
+    assert controller.state is TaskState.FAILED
+    assert len(failures) == 1 and failures[0][0] == str(task)

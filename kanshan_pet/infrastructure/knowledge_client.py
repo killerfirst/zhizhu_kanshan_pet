@@ -24,6 +24,15 @@ class KnowledgeClientError(KnowledgeError):
     """Compatibility name for the sanitized domain error emitted by this adapter."""
 
 
+def _service_error(payload: object) -> KnowledgeClientError:
+    error = payload.get("error", {}) if isinstance(payload, dict) else {}
+    code = error.get("code") if isinstance(error, dict) else None
+    retryable = error.get("retryable", False) if isinstance(error, dict) else False
+    if not isinstance(code, str) or not code.isidentifier():
+        code = "knowledge_service_error"
+    return KnowledgeClientError(code, "知识服务未能完成请求。", bool(retryable))
+
+
 class KnowledgeClient(QObject):
     """Own one asyncio loop and HTTPX client for the application lifetime."""
 
@@ -157,12 +166,7 @@ class KnowledgeClient(QObject):
                     chunks.append(chunk)
             if response.is_error:
                 payload = json.loads(b"".join(chunks))
-                error = payload.get("error", {})
-                code = error.get("code") if isinstance(error, dict) else None
-                retryable = error.get("retryable", False) if isinstance(error, dict) else False
-                if not isinstance(code, str) or not code.isidentifier():
-                    code = "knowledge_service_error"
-                raise KnowledgeClientError(code, "知识服务未能完成请求。", bool(retryable))
+                raise _service_error(payload)
             try:
                 payload = json.loads(b"".join(chunks))
                 response_id = UUID(payload["request_id"])
@@ -183,7 +187,7 @@ class KnowledgeClient(QObject):
                 str(task_id),
                 KnowledgeClientError("knowledge_timeout", "等待回答超时，请稍后重试。", True),
             )
-        except (httpx.HTTPError, json.JSONDecodeError):
+        except (httpx.HTTPError, httpx.InvalidURL, json.JSONDecodeError):
             self.failed.emit(
                 str(task_id),
                 KnowledgeClientError("knowledge_service_error", "知识服务暂不可用。", True),

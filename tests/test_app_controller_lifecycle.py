@@ -102,7 +102,7 @@ def test_app_controller_owns_and_closes_application_services_once(qt_app):
     app.shutdown()
     app.shutdown()
 
-    assert ocr.started == 1
+    assert ocr.started == 0
     assert capture.closed == 1
     assert ocr.closed == 1
     assert history.closed == 1
@@ -138,6 +138,7 @@ def test_app_controller_forwards_current_no_text_feedback_signal(qt_app):
         capture_service=FakeCaptureService(),
         ocr_service=FakeOCRService(),
         history_controller=FakeHistoryController(),
+        knowledge_client=FakeKnowledgeClient(),
     )
     received = []
     app.no_text_detected.connect(received.append)

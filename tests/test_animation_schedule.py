@@ -1,4 +1,4 @@
-"""The deployed three-category animation schedule and pixel outfit template."""
+"""The deployed three-category animation schedule and pixel outfit."""
 
 import json
 import random
@@ -10,11 +10,12 @@ from kanshan_pet.domain.shuffle_bag import ShuffleBag
 from kanshan_pet.domain.task import TaskState
 from kanshan_pet.infrastructure.preferences import PreferenceStore
 from kanshan_pet.refresh_animation_assets import refresh
+from kanshan_pet.refresh_feeding_assets import measure_gif
 from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST, load_classic_catalog
 from kanshan_pet.ui.animation_player import AnimationPlayer
 from kanshan_pet.ui.outfit_catalog_loader import OutfitCatalogLoader
 from kanshan_pet.ui.pet_window import PetWindow
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QSignalSpy, QTest
 from tests.test_pet_window import StatefulController
 
@@ -28,31 +29,66 @@ def test_shuffle_bag_draws_every_action_once_and_avoids_adjacent_repeats():
     assert bag.draw(1) == bag.draw(1) == 0
 
 
-def test_pixel_template_is_discoverable_but_never_activated_before_replacement(qt_app, tmp_path):
+def test_pixel_outfit_is_complete_calibrated_and_switchable(qt_app, tmp_path):
     root = DEFAULT_MANIFEST.parent
-    choices = OutfitCatalogLoader(root).discover()
+    loader = OutfitCatalogLoader(root)
+    choices = loader.discover()
     assert [(choice.outfit_id, choice.available) for choice in choices] == [
         ("classic", True),
-        ("pixel", False),
+        ("pixel", True),
     ]
     assert choices[1].display_name == "像素看山"
-    assert "素材待替换" in choices[1].reason
-    classic = {path.name for path in (root / "animations").glob("*.gif")}
+    assert not choices[1].reason
     pixel = root / "outfits/pixel"
-    names = {path.name for path in (pixel / "animations").glob("*.gif")}
-    assert names == classic and len(names) == 20
-    assert all(path.stat().st_size == 0 for path in (pixel / "animations").glob("*.gif"))
-    pet = PetWindow(preference_store=PreferenceStore(tmp_path / "prefs.json"))
+    catalog = loader.load("pixel")
+    classic = loader.load("classic")
+    assert catalog.display_size == classic.display_size == 128
+    assert catalog.animations.keys() == classic.animations.keys()
+    assert len(catalog.variants["clicked"]) == 6
+    assert len(catalog.idle_actions) == 4
+    assert catalog.idle_action_interval_ms == classic.idle_action_interval_ms
+    specs = [*catalog.animations.values(), *catalog.variants["clicked"], *catalog.idle_actions]
+    classic_specs = [
+        *classic.animations.values(),
+        *classic.variants["clicked"],
+        *classic.idle_actions,
+    ]
+    assert len(specs) == 20
+    assert {spec.path.name: spec.repeat for spec in specs} == {
+        spec.path.name: spec.repeat for spec in classic_specs
+    }
+    assert {spec.path.name for spec in specs} == {
+        path.name for path in (pixel / "animations").glob("*.gif")
+    }
+    for spec in specs:
+        assert spec.path.is_relative_to(pixel / "animations")
+        box, frames, duration = measure_gif(spec.path)
+        assert spec.source_box == QRect(*box)
+        assert frames > 1
+        if not spec.repeat:
+            assert duration <= spec.max_duration_ms
+    store = PreferenceStore(tmp_path / "prefs.json")
+    pet = PetWindow(preference_store=store)
     try:
-        before = pet._player.active_movie
-        assert not pet.switch_outfit("pixel")
+        assert pet.switch_outfit("pixel")
+        assert pet.active_outfit_id == "pixel"
+        assert Path(pet._player.active_movie.fileName()) == catalog.animations["idle"].path
+        assert not pet._player.current_pixmap.isNull()
+        assert pet.switch_outfit("classic")
         assert pet.active_outfit_id == "classic"
-        assert pet._player.active_movie is before
+        assert pet.switch_outfit("pixel")
     finally:
         pet.close()
+    assert store.load().preferences.active_outfit == "pixel"
+    restored = PetWindow(preference_store=store)
+    try:
+        assert restored.active_outfit_id == "pixel"
+        assert Path(restored._player.active_movie.fileName()) == catalog.animations["idle"].path
+    finally:
+        restored.close()
 
 
-def test_pixel_refresh_skips_empty_template_then_calibrates_complete_pack(qt_app, tmp_path):
+def test_pixel_refresh_skips_incomplete_pack_then_calibrates_complete_pack(qt_app, tmp_path):
     root = DEFAULT_MANIFEST.parent
     copy = tmp_path / "kanshan"
     shutil.copytree(root / "outfits/pixel", copy / "outfits/pixel")
@@ -60,17 +96,36 @@ def test_pixel_refresh_skips_empty_template_then_calibrates_complete_pack(qt_app
     shutil.copytree(root / "animations", copy / "animations")
     template = copy / "outfits/pixel/manifest.json"
     old = template.read_bytes()
+    # Simulate an unfinished replacement without changing the deployed outfit.
+    (template.parent / "animations/idle.gif").write_bytes(b"")
+    loader = OutfitCatalogLoader(copy)
+    choices = loader.discover()
+    assert [(choice.outfit_id, choice.available) for choice in choices] == [
+        ("classic", True),
+        ("pixel", False),
+    ]
+    assert choices[1].display_name == "像素看山"
+    assert "素材待替换" in choices[1].reason
+    pet = PetWindow(preference_store=PreferenceStore(tmp_path / "prefs.json"))
+    pet._outfit_loader = loader
+    try:
+        before = pet._player.active_movie
+        assert not pet.switch_outfit("pixel")
+        assert pet.active_outfit_id == "classic"
+        assert pet._player.active_movie is before
+    finally:
+        pet.close()
     assert "素材待替换" in refresh(copy, "pixel")[0]
     assert template.read_bytes() == old
-    for path in (template.parent / "animations").glob("*.gif"):
-        shutil.copyfile(root / "animations" / path.name, path)
+    source = root / "outfits/pixel/animations"
+    shutil.copyfile(source / "idle.gif", template.parent / "animations/idle.gif")
     entries = json.loads(old)
     entries["animations"]["idle"]["source_box"] = [0, 0, 1, 1]
     template.write_text(json.dumps(entries), encoding="utf-8")
     assert len(refresh(copy, "pixel")) == 20
     assert OutfitCatalogLoader(copy).load("pixel").animations["idle"].source_box.width() > 1
     assert all(
-        path.read_bytes() == (root / "animations" / path.name).read_bytes()
+        path.read_bytes() == (source / path.name).read_bytes()
         for path in (template.parent / "animations").glob("*.gif")
     )
 

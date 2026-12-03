@@ -25,9 +25,12 @@ class CaptureHandle(QObject):
         self._finished = False
 
     def cancel(self) -> bool:
-        if self._finished or self._overlay is None:
+        if self._finished:
             return False
-        self._overlay.cancel()
+        if self._overlay is None:
+            self._complete(CaptureCancelled())
+        else:
+            self._overlay.cancel()
         return True
 
     def _complete(self, outcome: object) -> None:
@@ -56,10 +59,14 @@ class CaptureService(QObject):
     def capture(self) -> CaptureHandle:
         handle = CaptureHandle(self)
         if self._closed:
-            QTimer.singleShot(0, self, lambda: handle._complete(CaptureFailure("截图服务已关闭")))
+            QTimer.singleShot(
+                0, self, lambda: self._complete(handle, CaptureFailure("截图服务已关闭"))
+            )
             return handle
         if self._active is not None:
-            self._active.cancel()
+            previous = self._active
+            self._active = None
+            previous.cancel()
         self._active = handle
         try:
             screen = self._screen_provider()
@@ -75,7 +82,7 @@ class CaptureService(QObject):
         overlay.captured.connect(lambda image: self._captured(handle, screen, image))
         overlay.cancelled.connect(lambda: self._complete(handle, CaptureCancelled()))
         overlay.failed.connect(lambda message: self._complete(handle, CaptureFailure(message)))
-        QTimer.singleShot(0, overlay.begin)
+        QTimer.singleShot(0, overlay, overlay.begin)
         return handle
 
     def shutdown(self) -> None:
@@ -83,7 +90,9 @@ class CaptureService(QObject):
             return
         self._closed = True
         if self._active is not None:
-            self._active.cancel()
+            handle = self._active
+            self._active = None
+            handle.cancel()
 
     def _captured(self, handle: CaptureHandle, screen, image) -> None:
         try:
@@ -99,6 +108,9 @@ class CaptureService(QObject):
             overlay.hide()
             overlay.deleteLater()
             handle._overlay = None
-        handle._complete(outcome)
         if self._active is handle:
             self._active = None
+        # Completed handles are owned by their callers, not retained for the
+        # duration of the desktop session by the service's QObject children.
+        handle.setParent(None)
+        handle._complete(outcome)

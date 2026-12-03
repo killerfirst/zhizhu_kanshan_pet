@@ -60,9 +60,9 @@ v2 当前没有 `preview` 字段，也没有活动包索引或安装元数据。
 
 ## 素材替换与像素装扮
 
-经典装扮现有 20 个 GIF（完整文件名与调度见 [动画状态](ANIMATION-STATES.md)）。`outfits/pixel/` 已准备相同命名的空 GIF 和 v2 清单，「像素看山」在所有占位素材替换前不可用；不含清单的目录不视为装扮。
+经典装扮现有 20 个 GIF（完整文件名与调度见 [动画状态](ANIMATION-STATES.md)）。`outfits/pixel/` 的 20 个同名 GIF 与 v2 清单已于 2026-12-03 完成校准，可正常切换「像素看山」；若将来替换素材导致文件缺失、为空或无法有效解码，装扮将不可用；不含清单的目录不视为装扮。
 
-将真实 GIF 逐一覆盖对应文件后，在项目根目录运行：
+后续替换对应 GIF 后，在项目根目录运行：
 
 ```powershell
 uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel

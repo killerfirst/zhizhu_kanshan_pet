@@ -14,7 +14,7 @@ uv run --locked python -m kanshan_pet
 ## 体验路线
 
 1. **打开主窗口。** 启动时会出现「看山 · 桌面助手」。关闭这个窗口后，可右键看山点「打开主窗口」，或点击系统托盘里的看山。右键菜单还有「截图识别」和「知识笔记」。左键单击和双击都用于互动，按住左键拖动可移动桌宠。
-2. **装扮与互动。** 在「桌宠装扮」查看已启用的「经典看山」和待替换素材的「像素看山」。经典包有 7 个随机点击动作与 4 个随机待机小动作；「待机设置」可以选择当前装扮提供的变体并开关随机小动作（25–50 秒一次），设置在重启后恢复。
+2. **装扮与互动。** 在「桌宠装扮」选择「经典看山」或「像素看山」。两套装扮均有 7 个随机点击动作与 4 个随机待机小动作；「待机设置」可以选择当前装扮提供的变体并开关随机小动作（25–50 秒一次），设置在重启后恢复。
 3. **截图。** 切到有测试文字的窗口，按 **Alt + Shift + G**，拖动框选后松开。按 **Esc** 可取消。快捷键被占用时，首页会提示，你仍可从主窗口点「开始截图」或从右键菜单点「截图识别」。
 4. **审阅并提问。** 本地 OCR 完成后，先检查和编辑识别材料，再按需选择下方的推荐提问、补充自己的问题或重新截图。点「确认并提问」后，仅将审阅确认的文本发送给本项目 FastAPI。接通问答服务时，短纯文本回答出现在看山气泡，结构化或较长的回答进入结果卡，两种回答都可从首页「查看当前回答」重开。 [问答服务配置](server/README.md)
 5. **继续追问。** 收到回答后，直接点击气泡或长回答卡片中的「看不懂」「深入解释」「举个例子」，即可发送并进入思考；无需再次确认，也不显示常驻「点击即发送」提示。点「继续追问」打开本截图的完整对话记录，看山及其装扮头像居左、用户及通用头像居右，使用独立消息气泡；可输入问题后发送，也可在记录下方直接点「看不懂」「深入解释」「举个例子」，这会保留输入框里的草稿。回答会追加在同一窗口中，也可展开查看实际外发文本。追问次数不设应用上限，仍受服务额度和单次 4000 字符限制；长会话外发优先保留首轮确认文本与近期问答，本地历史始终完整。等待时可取消追问；关闭窗口后可从主窗口首页重新查看当前回答或等待状态，也可重新截图开始新会话。
@@ -31,7 +31,7 @@ uv run --locked python -m kanshan_pet
 
 ## 验证与进度
 
-04.4–04.6 已验收；Phase 05 的 05.1–05.5 及经典装扮动画重制于 2026-12-02 获用户人工验收确认。像素装扮仍待补齐真实素材；最新自动化回归的证据范围与限制见验收记录。 [04.4–04.6 联合验收记录](docs/reports/windows-desktop-experience.md) [Phase 05 验收记录](docs/reports/phase05-history-and-feeding.md) [Roadmap](ROADMAP.md)
+04.4–04.6 已验收；Phase 05 的 05.1–05.5 及经典装扮动画重制于 2026-12-02 获用户人工验收确认。像素装扮于 2026-12-03 补齐并校准、通过自动化与 Windows 原生 Qt 渲染验证，人工观感验收待确认；最新自动化回归的证据范围与限制见验收记录。 [04.4–04.6 联合验收记录](docs/reports/windows-desktop-experience.md) [Phase 05 验收记录](docs/reports/phase05-history-and-feeding.md) [Roadmap](ROADMAP.md)
 
 ## 开发与维护
 
@@ -85,11 +85,11 @@ uv run --locked --all-packages pytest -q tests/server/test_prompt.py tests/serve
 
 OCR 的默认审核阈值为 `0.98`，低分时保留文本并提示复查，空结果可以手动输入或重新截图。 [OCR 质量反馈报告](docs/reports/ocr-confidence-feedback.md)
 
-### OCR 模型内存占用优化（已批准设计，尚未实现）
+### OCR 模型内存占用优化（已实现，待最终验收）
 
-目前运行中的客户端会在应用启动时启动独立 OCR Worker，并由 Worker 加载 RapidOCR + ONNX Runtime 模型、复用处理多次截图识别。后续计划改为首次成功框选并产生有效识别请求时才启动 Worker；识别任务全部处理完、队列清空后按可调整的空闲时间阈值退出进程，下次识别时再加载。取消框选不启动模型，识别过程中不因空闲计时终止 Worker。这样设计旨在降低不使用 OCR 时的内存占用；实际节省量和首次/再次加载等待尚待 Windows 实测。
+桌宠启动时不加载 OCR 模型。首次成功框选形成有效识别请求后启动独立 Worker，连续识别复用该进程；取消或失败的框选不启动 Worker。识别、取消响应排空且队列为空后开始空闲计时，到期有界退出，下次识别重新加载。退出桌宠时回收本应用创建的 Worker。
 
-5 分钟是待验证的默认阈值候选值，当前客户端没有该空闲退出行为，也没有可调整它的配置入口。时间阈值与上文 `0.98` 的 OCR 分数审核阈值互不相关。技术边界和待定配置细节见 [OCR 生命周期架构决策](docs/adr/0003-ocr-idle-lifecycle.md)及 [ROADMAP.md](ROADMAP.md)。
+当前内部默认阈值为 5 分钟，尚未提供用户设置或公开配置；与 OCR 分数审核阈值 `0.98` 无关。Windows 原生 Qt 合成截图测试（临时 3 秒阈值）已验证进程复用与回收，活跃 Worker 私有内存约 614–617 MiB，回收后无 Worker。人工体验、正式 5 分钟等待及最终回归仍待确认。测试数据与限制见 [ADR 0003](docs/adr/0003-ocr-idle-lifecycle.md)。
 
 ### 调整贴边范围与扩展本地台词
 
@@ -109,9 +109,9 @@ OCR 的默认审核阈值为 `0.98`，低分时保留文本并提示复查，空
 - **增加同一动作的动画**：把新 GIF 放进当前装扮的 `animations/`，在 `manifest.json` 的 `variants` 中按现有动画条目格式登记到对应动作名下；待机变体通过“待机设置”固定选择，点击变体由洗牌随机池抽取，轮内不重复、轮间避免连续重复。变体的 `repeat` 须与原动作一致。定时待机小动作可登记在 `idle_actions`，并设置正整数最短间隔 `idle_action_interval_ms`（经典 25–50 秒随机一次）。正常点击、拖拽可立即打断待机小动作；功能动画优先，不被普通互动覆盖。
 - **增加全新动作或更换互动逻辑**：仅添加 GIF 不会产生新触发事件。状态名契约在 `kanshan_pet/domain/outfit.py`；任务动作映射在 `kanshan_pet/domain/animation_state.py`，点击、拖拽由 `kanshan_pet/ui/pet_window.py` 的事件方法触发，并须补测试。新增业务阶段先按架构流程审查。
 
-**切换装扮：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 GIF 后，打开主窗口「桌宠装扮」选择。列表标出当前项，无效包可悬停查看原因。成功切换时保存活动装扮，并将待机选择重置为基础待机。当前提供「经典看山」（20 个 GIF：1 个基础待机、4 个随机待机、7 个点击互动、1 个拖拽和 7 个功能状态，含 6 段用户提供的官方动态素材）及「像素看山」（20 个同名空 GIF，待替换）。旧雾紫、黄衣、测试装扮已退役。素材与完整触发逻辑见 [动画状态](docs/design/ANIMATION-STATES.md)。正式分发前需核查角色授权。既有切换验证见 [装扮切换报告](docs/reports/outfit-switching.md)。
+**切换装扮：**在 `kanshan_pet/assets/characters/kanshan/outfits/<outfit_id>/` 放入符合 [装扮包格式](docs/design/OUTFIT-PACK.md) 的 `manifest.json` 和 GIF 后，打开主窗口「桌宠装扮」选择。列表标出当前项，无效包可悬停查看原因。成功切换时保存活动装扮，并将待机选择重置为基础待机。当前提供「经典看山」（20 个 GIF：1 个基础待机、4 个随机待机、7 个点击互动、1 个拖拽和 7 个功能状态，含 6 段用户提供的官方动态素材）及「像素看山」（20 个已校准的同名 GIF，画布为 320×320；沿用经典包调度逻辑）。旧雾紫、黄衣、测试装扮已退役。素材与完整触发逻辑见 [动画状态](docs/design/ANIMATION-STATES.md)。正式分发前需核查角色授权。既有切换验证见 [装扮切换报告](docs/reports/outfit-switching.md)。
 
-**补齐像素看山：**在 `kanshan_pet/assets/characters/kanshan/outfits/pixel/animations/` 中逐一覆盖 20 个同名空 GIF，保留文件名；完整清单见 [动画状态](docs/design/ANIMATION-STATES.md)。全部替换后执行 `uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel` 校准，再重启应用检查效果。任何占位素材仍为空时不能启用该装扮；不需要重新编写交互逻辑。
+**更新像素看山素材：**在 `kanshan_pet/assets/characters/kanshan/outfits/pixel/animations/` 中替换对应 GIF，保留文件名；完整清单见 [动画状态](docs/design/ANIMATION-STATES.md)。更换后执行 `uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel` 校准，再重启应用检查效果。任何占位素材仍为空时不能启用该装扮；不需要重新编写交互逻辑。
 
 **新增装扮简明步骤（以 `winter` 为例）：**
 

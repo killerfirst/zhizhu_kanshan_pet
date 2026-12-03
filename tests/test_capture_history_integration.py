@@ -25,6 +25,18 @@ class ControlledCapture(QObject):
         pass
 
 
+class NoopKnowledge(QObject):
+    answer_ready = Signal(str, object)
+    failed = Signal(str, object)
+    closed = Signal()
+
+    def start(self):
+        pass
+
+    def close(self):
+        self.closed.emit()
+
+
 class ControlledOCR(QObject):
     result_ready = Signal(str, object)
     failed = Signal(str, object)
@@ -62,6 +74,7 @@ def test_successful_capture_is_archived_even_if_ocr_fails(qt_app, tmp_path):
     app = AppController(
         capture_service=ControlledCapture(CaptureCompleted(ImageFrame(image, image.rect()))),
         ocr_service=ControlledOCR(),
+        knowledge_client=NoopKnowledge(),
         history_data_dir=tmp_path,
     )
     (saved_id,) = wait_for(app.history_controller.screenshot_saved, app.begin_capture)
@@ -79,6 +92,7 @@ def test_cancelled_capture_is_not_archived(qt_app, tmp_path):
     app = AppController(
         capture_service=ControlledCapture(CaptureCancelled()),
         ocr_service=ControlledOCR(),
+        knowledge_client=NoopKnowledge(),
         history_data_dir=tmp_path,
     )
     app.begin_capture()
@@ -93,6 +107,7 @@ def test_capture_failure_is_not_archived(qt_app, tmp_path):
     app = AppController(
         capture_service=ControlledCapture(CaptureFailure("synthetic capture failure")),
         ocr_service=ControlledOCR(),
+        knowledge_client=NoopKnowledge(),
         history_data_dir=tmp_path,
     )
     app.begin_capture()

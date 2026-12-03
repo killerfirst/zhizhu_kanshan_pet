@@ -96,7 +96,6 @@ class AppController(QObject):
         if self._started or self._closed:
             return
         self._started = True
-        self.ocr_service.start()
         self.knowledge_client.start()
 
     def begin_capture(self):

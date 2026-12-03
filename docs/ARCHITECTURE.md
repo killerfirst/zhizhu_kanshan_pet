@@ -12,7 +12,7 @@
 
 - Windows 桌面陪伴与用户主动截图问答是产品方向；截图本地 OCR，问题上下文经确认后才可对外传输，策略获批前不得自动发送。
 - 用户确认知乎直答 Agent 仅接受文本输入；本设计不规划图片输入、视觉模型或把截图原图发送到任何模型。
-- 客户端采用 Python、PySide6、QScreen、Pydantic、httpx；OCR 采用 RapidOCR、ONNX Runtime，由 QProcess 管理的独立 Worker 执行。当前实现于应用启动时加载并常驻；已批准的后续变更改为首次有效识别时启动、空闲超时后退出（待实现和验证）；本地历史方向为 SQLite + FTS5。
+- 客户端采用 Python、PySide6、QScreen、Pydantic、httpx；OCR 采用 RapidOCR、ONNX Runtime，由 QProcess 管理的独立 Worker 执行。已实现首次有效识别时启动、空闲超时后退出（待最终验收）；本地历史方向为 SQLite + FTS5。
 - 知乎 Agent 凭据留在服务端；GUI 主线程不能执行阻塞推理或网络请求；应用退出须回收自建资源。
 - `AppController` 拥有应用级 `OCRService` 生命周期；`QuestionController` 不直接管理 OCR 引擎或进程。
 
@@ -107,7 +107,7 @@ flowchart LR
 | `AppController` | 应用组合根；唯一持有应用级服务；启动和关闭协调 | `start() -> None` 幂等；`shutdown() -> None` 幂等且有界，停止接受新任务，取消用例并按序关闭资源 |
 | `QuestionController` | 驱动一次截图问答状态流；持有当前任务 ID 和状态 | `begin_capture() -> TaskId`; `cancel(task_id: TaskId) -> bool`; `confirm_and_ask(task_id: TaskId, context: QuestionContext) -> bool`; `continue_wait(task_id: TaskId) -> bool`; 发出问答状态、回答/错误和长等待继续提示信号 |
 | `CaptureService` | 管理区域选择 UI 生命周期并产出本地图像 | `capture() -> CaptureHandle`; `CaptureHandle.cancel() -> None`; 完成信号返回 `ImageFrame`，用户取消为 `CaptureCancelled`，捕获失败为 `CaptureFailure` |
-| `OCRService` | QProcess 生命周期、单请求分发、IPC 编解码、超时和有界恢复；后续增加按需启动与空闲退出 | 当前公开入口 `start() -> None`; `recognize(task_id: TaskId, image: ImageFrame) -> bool`; `cancel(task_id: TaskId) -> bool`; `shutdown() -> None`; `state` 只读；响应信号带 task_id。后续保留 `recognize` 契约作为启动入口，空闲配置接口在任务规格中确定；调用不阻塞 GUI |
+| `OCRService` | QProcess 生命周期、单请求分发、IPC 编解码、超时和有界恢复；按需启动与空闲退出 | 当前公开入口 `start() -> None`; `recognize(task_id: TaskId, image: ImageFrame) -> bool`; `cancel(task_id: TaskId) -> bool`; `shutdown() -> None`; `state` 只读；响应信号带 task_id。`recognize` 为正常业务启动入口，空闲阈值暂为内部常量；调用不阻塞 GUI |
 | `OCRWorker` | 从 stdin 接受协议帧、模型初始化一次、逐条识别、stdout 输出协议帧 | `run() -> int`; 单请求输入包含版本、request_id 和图像字节/路径载荷（具体编码待 PoC）；结果/错误输出严格一行 JSON；诊断日志写 stderr |
 | `QuestionContextBuilder` | 从 OCR 结果生成可审阅草稿，不自行外发、不推断问题 | `build(result: OCRResult) -> QuestionContextDraft`; 优先使用 `structured_text`，缺失回退 `text`；输入无可用文本返回 `NoRecognizedText` |
 | `KnowledgeClient` | 调用自有 FastAPI 知识服务，硬超时、取消和响应校验 | `ask(context: QuestionContext, task_id: TaskId) -> bool`; `cancel(task_id: TaskId) -> bool`; 请求只含确认后的问题文本和关联 ID；服务错误转为 `KnowledgeError`；默认为请求设 305 秒总上限 |
@@ -191,7 +191,7 @@ sequenceDiagram
   User->>C: 框选或取消
   C-->>Q: ImageFrame / CaptureCancelled
   Q->>O: recognize(task_id, frame)
-  Note over O,W: 后续按需启动设计：Worker 未运行时先启动并等待 ready
+  Note over O,W: 按需启动：Worker 未运行时先启动并等待 ready
   O->>W: recognize IPC
   W-->>O: result / error
   O-->>Q: OCRResult(task_id)
@@ -241,12 +241,12 @@ sequenceDiagram
 
 Phase 02 落地约束：`OCRService` 在 GUI 线程异步管理单个 `QProcess`，最多保留一个活动请求和一个待处理请求；超时或进程故障使相关请求失败，自动恢复最多一次，不重放已失败请求。活动请求取消后仍让 Worker 排空该响应，但按 task ID 丢弃结果。Worker stderr 由服务读取并保留不超过 16 KiB 的诊断尾部；协议 stdout 单帧及未完成缓冲均受 IPC 大小上限约束。`AppController` 在最后窗口关闭后等待 Worker 的有界正常退出/终止信号，再结束 Qt 事件循环。
 
-### 已批准的后续 OCR 资源生命周期变更（待实现和验证）
+### OCR 资源生命周期变更（已实现，待最终验收）
 
 - `AppController` 仍唯一持有 `OCRService`，但应用启动不应加载 OCR 模型或创建运行中的 Worker。首次成功框选形成的有效 `recognize(task_id, frame)` 请求启动 Worker；取消/失败框选不触发启动。`QuestionController` 保持任务 ID 和业务状态所有权，Worker 的创建、空闲计时与退出仅由 `OCRService` 管理。
 - Worker 启动后仍一次加载模型，按现有 IPC v1 串行处理请求。最后一个活动请求完成、取消请求的响应排空且待处理队列为空时，才开始空闲计时；新请求取消计时并复用运行中的 Worker。到期仅在无活动/待处理请求时发送正常 `shutdown`，有界等待后回收进程。Worker 停止期间的新请求须待其完全退出后再启动，保持同一时刻至多一个 Worker。
 - 空闲退出是预期状态转移，不是故障；不得消耗故障恢复预算或使任务失败。故障、启动失败与请求超时仍沿用有界恢复语义。空闲退出完成与应用最终 `shutdown()` 完成必须可区分，避免 `AppController` 提前结束 Qt 事件循环。新一轮 Worker 启动时须清理上轮 IPC 缓冲与计时状态，过期结果仍按 task ID 丢弃。
-- 空闲阈值允许调整；5 分钟是待实测的默认候选值。配置的存储位置、合法范围、无效值处理、修改后生效时机及是否提供设置界面，在实施 SPEC 中决定。它与 OCR 行分数提示阈值 `T_review` 分开。不得把候选值或预计内存节省写成已验证指标。
+- 本轮内部空闲阈值 `_IDLE_TIMEOUT_MS` 默认为 5 分钟，使用缩短阈值验证；公开配置、设置界面和持久化须另行确认。与 OCR 行分数提示阈值 `T_review` 独立。Windows 开发环境直接管理实际 Python 解释器进程，避免仅终止虚拟环境启动器而留下模型进程；保持项目虚拟环境。
 - 这项变更不改 OCR IPC 消息格式、`OCRResult`、截图本地处理、外发确认、后端 API 或截图历史存储。详见 [ADR 0003](adr/0003-ocr-idle-lifecycle.md)；现有 Phase 01/02 常驻 Worker 报告记录的是旧实现证据。
 
 ## 9. 仓库目录映射

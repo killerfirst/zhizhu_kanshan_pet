@@ -211,7 +211,7 @@ class QuestionController(QObject):
             self._knowledge_client.cancel(request_id)
 
     def _on_capture(self, task_id: TaskId, result: object) -> None:
-        if task_id != self._task_id or self._state.is_terminal:
+        if not self._is_current(str(task_id), TaskState.CAPTURING):
             return
         self._capture_handle = None
         if isinstance(result, CaptureCancelled):
@@ -220,8 +220,14 @@ class QuestionController(QObject):
             self._fail(task_id, result)
         elif isinstance(result, CaptureCompleted):
             self.capture_completed.emit(str(task_id), result.frame)
+            if not self._is_current(str(task_id), TaskState.CAPTURING):
+                return
             self._set_state(TaskState.OCR_PENDING)
-            self._ocr_service.recognize(str(task_id), result.frame)
+            if not self._is_current(str(task_id), TaskState.OCR_PENDING):
+                return
+            accepted = self._ocr_service.recognize(str(task_id), result.frame)
+            if accepted is False and self._is_current(str(task_id), TaskState.OCR_PENDING):
+                self._fail(task_id, RuntimeError("OCR worker is unavailable"))
         else:
             self._fail(task_id, RuntimeError("capture returned an unknown result"))
 
@@ -296,7 +302,8 @@ class QuestionController(QObject):
 
     def _is_current(self, received_id: str, required_state: TaskState) -> bool:
         return (
-            self._task_id is not None
+            not self._closed
+            and self._task_id is not None
             and str(self._task_id) == received_id
             and self._state is required_state
         )

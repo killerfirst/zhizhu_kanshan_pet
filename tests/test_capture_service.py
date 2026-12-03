@@ -88,3 +88,24 @@ def test_missing_screen_failure_reaches_subscriber_and_allows_retry(qt_app):
         assert isinstance(finished.at(0)[0], CaptureCancelled)
     finally:
         service.shutdown()
+
+
+def test_replacing_pending_failed_capture_cancels_old_and_releases_handles(qt_app):
+    from kanshan_pet.capture.capture_service import CaptureHandle
+
+    screens = iter((None, FakeScreen()))
+    service = CaptureService(screen_provider=lambda: next(screens))
+    try:
+        old = service.capture()
+        old_result = QSignalSpy(old.completed)
+        new = service.capture()
+        new_result = QSignalSpy(new.completed)
+        qt_app.processEvents()
+        assert old_result.count() == 1
+        assert isinstance(old_result.at(0)[0], CaptureCancelled)
+        assert new.cancel()
+        assert new_result.count() == 1
+        assert isinstance(new_result.at(0)[0], CaptureCancelled)
+        assert not service.findChildren(CaptureHandle)
+    finally:
+        service.shutdown()

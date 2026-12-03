@@ -135,8 +135,10 @@ class _HistoryWorker(QObject):
         self._pending_thumbnails.clear()
         try:
             if self._repository is not None:
-                self._repository.close()
-                self._repository = None
+                repository, self._repository = self._repository, None
+                repository.close()
+        except Exception as exc:
+            self.failed.emit("close", str(exc))
         finally:
             self.closed.emit()
 
@@ -195,6 +197,7 @@ class HistoryController(QObject):
         self._worker.deleted.connect(self.screenshot_deleted)
         self._worker.failed.connect(self.failed)
         self._worker.closed.connect(self._thread.quit)
+        self._thread.finished.connect(self._worker.deleteLater)
         self._thread.finished.connect(self.shutdown_complete)
         self._thread.start()
         self._closing = False
