@@ -44,7 +44,7 @@ class QuestionPanel(QDialog):
         self.content_kind_label.setAccessibleName("本地内容类型提示")
         self.intent_label = QLabel("推荐提问（可选）", self)
         self.recommended_buttons = [QPushButton(self) for _ in range(3)]
-        self.remaining_buttons = [QPushButton(self) for _ in range(2)]
+        self.remaining_buttons = [QPushButton(self) for _ in range(len(Intent) - 3)]
         self.intent_buttons: dict[Intent, QPushButton] = {}
         self._button_intents: dict[QPushButton, Intent] = {}
         for button in self.recommended_buttons + self.remaining_buttons:
@@ -239,6 +239,13 @@ class QuestionPanel(QDialog):
     def _bind_intent_button(self, button: QPushButton, intent: Intent) -> None:
         button.setText(intent.value)
         button.setAccessibleName(intent.value)
+        button.setToolTip(
+            "快速、简短解释，优先气泡展示"
+            if intent is Intent.SIMPLE_EXPLAIN
+            else "深入思考，提供必要的原理和推导"
+            if intent is Intent.DEEP_EXPLAIN
+            else ""
+        )
         button.setChecked(False)
         self._button_intents[button] = intent
         self.intent_buttons[intent] = button
@@ -363,6 +370,7 @@ class QuestionPanel(QDialog):
                 material=self.current_text.strip(),
                 intent=self._selected_intent.value if self._selected_intent else "",
                 question=self.supplement_editor.toPlainText().strip(),
+                answer_mode=self._selected_intent.answer_mode if self._selected_intent else None,
             )
         except ValidationError:
             self.show_ask_error("问题不能为空，且不能超过 4000 个字符；请缩短文本后重试。")

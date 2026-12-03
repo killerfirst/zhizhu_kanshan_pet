@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
 MAX_QUESTION_LENGTH = 4000
+AnswerMode = Literal["fast", "deep"]
 
 
 class AnswerRequest(BaseModel):
@@ -14,6 +16,7 @@ class AnswerRequest(BaseModel):
 
     request_id: UUID
     question: str
+    answer_mode: AnswerMode | None = None
 
     @field_validator("question")
     @classmethod

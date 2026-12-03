@@ -55,7 +55,12 @@ def create_app(adapter: ZhihuAgentAdapter | None = None) -> FastAPI:
     @app.post("/v1/answers", response_model=AnswerResponse)
     async def create_answer(payload: AnswerRequest) -> AnswerResponse:
         provider = app.state.zhihu_agent
-        result = await provider.ask(payload.question, payload.request_id)
+        if payload.answer_mode is None:
+            result = await provider.ask(payload.question, payload.request_id)
+        else:
+            result = await provider.ask(
+                payload.question, payload.request_id, answer_mode=payload.answer_mode
+            )
         return AnswerResponse(request_id=payload.request_id, answer=result.text)
 
     return app

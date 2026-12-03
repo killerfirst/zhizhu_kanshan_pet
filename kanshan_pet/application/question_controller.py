@@ -11,10 +11,11 @@ from kanshan_pet.application.ports import (
     CaptureCompleted,
     CaptureFailure,
 )
-from kanshan_pet.domain.conversation import follow_up_text
+from kanshan_pet.domain.conversation import DEEP_EXPLANATION_PROMPT, follow_up_text
 from kanshan_pet.domain.history import QuestionTurn
 from kanshan_pet.domain.question import (
     Answer,
+    AnswerMode,
     KnowledgeError,
     NoRecognizedText,
     OCRResult,
@@ -54,6 +55,8 @@ class QuestionController(QObject):
         self._state = TaskState.IDLE
         self._confirmed_context = None
         self._request_id: TaskId | None = None
+        self._last_answer_mode: AnswerMode | None = None
+        self._request_mode: AnswerMode | None = None
         self._turns: list[QuestionTurn] = []
         self._follow_up = ""
         self._capture_handle = None
@@ -116,14 +119,23 @@ class QuestionController(QObject):
             self.follow_up_status.emit(str(exc))
             return False
         self._follow_up = question.strip()
+        mode = (
+            "deep"
+            if self._follow_up in (DEEP_EXPLANATION_PROMPT, "深入解释")
+            else self._last_answer_mode
+        )
         self.follow_up_status.emit("正在等待追问回答…")
-        return self._send(QuestionContext(source_task_id=task_id, text=text), uuid4())
+        return self._send(
+            QuestionContext(source_task_id=task_id, text=text, answer_mode=mode), uuid4()
+        )
 
     def begin_capture(self) -> TaskId:
         if self._closed:
             raise RuntimeError("question controller is closed")
         self._invalidate_current()
         self._confirmed_context = None
+        self._last_answer_mode = None
+        self._request_mode = None
         self._turns.clear()
         self._follow_up = ""
         task_id = uuid4()
@@ -178,6 +190,7 @@ class QuestionController(QObject):
 
     def _send(self, context: QuestionContext, request_id: TaskId) -> bool:
         self._request_id = request_id
+        self._request_mode = context.answer_mode
         self._set_state(TaskState.ASK_PENDING)
         if not self._knowledge_client.ask(context, request_id):
             self._on_knowledge_failed(
@@ -259,6 +272,7 @@ class QuestionController(QObject):
             )
             return
         self._request_id = None
+        self._last_answer_mode = self._request_mode
         context = self._confirmed_context
         turn = (
             QuestionTurn(self._follow_up, answer.text)

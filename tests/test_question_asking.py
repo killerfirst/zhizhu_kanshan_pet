@@ -151,7 +151,7 @@ def test_failed_review_can_retry_with_newly_composed_text_and_reject_late_answer
     task_id = _review_ready(controller, capture, ocr)
     first = QuestionContext(
         source_task_id=task_id,
-        text=compose_question_text("原材料", Intent.EXPLAIN, "第一个问题"),
+        text=compose_question_text("原材料", Intent.SIMPLE_EXPLAIN, "第一个问题"),
     )
     assert knowledge.requests == []
     assert controller.confirm_and_ask(task_id, first)
@@ -318,3 +318,40 @@ def test_follow_up_failure_allows_retry_and_keeps_all_completed_turns(qt_app):
     assert "问题 25" in payload and "第25次中文回答" in payload
     assert "解释概率" in payload and "下一次" in payload
     assert len(payload) <= 4000
+
+
+def test_fast_follow_up_escalates_only_when_deep_request_succeeds(qt_app):
+    from kanshan_pet.domain.conversation import DEEP_EXPLANATION_PROMPT
+
+    controller, capture, ocr, knowledge = _setup()
+    session = _review_ready(controller, capture, ocr)
+    assert controller.confirm_and_ask(
+        session, QuestionContext(source_task_id=session, text="材料", answer_mode="fast")
+    )
+
+    def complete():
+        _, request_id = knowledge.requests[-1]
+        knowledge.answer_ready.emit(str(request_id), Answer(task_id=request_id, text="answer"))
+
+    assert knowledge.requests[-1][0].answer_mode == "fast"
+    complete()
+    assert controller.ask_follow_up(session, "看不懂")
+    assert knowledge.requests[-1][0].answer_mode == "fast"
+    complete()
+    assert controller.ask_follow_up(session, DEEP_EXPLANATION_PROMPT)
+    assert knowledge.requests[-1][0].answer_mode == "deep"
+    assert controller.cancel(session)
+    assert controller.ask_follow_up(session, "举个例子")
+    assert knowledge.requests[-1][0].answer_mode == "fast"
+    complete()
+    assert controller.ask_follow_up(session, DEEP_EXPLANATION_PROMPT)
+    assert knowledge.requests[-1][0].answer_mode == "deep"
+    complete()
+    assert controller.ask_follow_up(session, "继续")
+    assert knowledge.requests[-1][0].answer_mode == "deep"
+    complete()
+    next_session = _review_ready(controller, capture, ocr)
+    assert controller.confirm_and_ask(
+        next_session, QuestionContext(source_task_id=next_session, text="新问题")
+    )
+    assert knowledge.requests[-1][0].answer_mode is None

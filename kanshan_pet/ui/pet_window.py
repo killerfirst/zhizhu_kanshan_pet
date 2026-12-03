@@ -37,7 +37,7 @@ from .answer_display import choose_answer_surface
 from .chat_transcript import chat_avatar
 from .desktop_theme import desktop_icon
 from .dialogue_bubble import DialogueBubble
-from .dialogue_lines import choose_feedback_line, choose_line
+from .dialogue_lines import DialogueLineSelector, choose_feedback_line
 from .edge_snap import snap_to_outer_edge
 from .feeding_drag import FEED_MIME, FeedingThumbnail
 from .first_time_guide import FirstTimeGuide
@@ -174,6 +174,7 @@ class PetWindow(QWidget):
         self._current_answer: Answer | None = None
         self._presented_turn_count = -1
         self._dialogue_rng = random.Random()
+        self._dialogue_selector = DialogueLineSelector(self._dialogue_rng)
         self._press_local: QPoint | None = None
         self._press_global: QPoint | None = None
         self._dragging = False
@@ -186,6 +187,7 @@ class PetWindow(QWidget):
         self._idle_bag = ShuffleBag(self._animation_rng)
         self._idle_action_timer = QTimer(self)
         self._idle_action_timer.setSingleShot(True)
+        self._idle_action_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._idle_action_timer.timeout.connect(self._play_idle_action)
         self._placeholder_timer = QTimer(self)
         self._placeholder_timer.setSingleShot(True)
@@ -768,9 +770,9 @@ class PetWindow(QWidget):
             self.show_message(line, kind="feedback", task_id=task_id)
 
     def _show_local_line(self, event: Literal["click", "drag_release"]) -> None:
-        if self._bubble.message_kind == "answer":
+        if self._closed or self._bubble.message_kind not in (None, "interaction"):
             return
-        line = choose_line(event, self._dialogue_rng)
+        line = self._dialogue_selector.choose_line(event)
         if line is not None:
             self.show_message(line)
 
@@ -838,7 +840,7 @@ class PetWindow(QWidget):
             and not self._functional_animation_active()
         ):
             interval = self._catalog.idle_action_interval_ms
-            self._idle_action_timer.start(self._animation_rng.randint(interval, interval * 2))
+            self._idle_action_timer.start(interval)
 
     def _play_idle_action(self) -> None:
         if (

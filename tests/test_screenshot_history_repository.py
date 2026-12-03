@@ -218,3 +218,109 @@ def test_screenshot_directory_permission_failure_is_not_hidden(tmp_path, monkeyp
 
     with pytest.raises(PermissionError, match="injected storage permission failure"):
         SqliteHistoryRepository(tmp_path)
+
+
+def test_delete_all_covers_unlisted_and_missing_images_and_preserves_notes(tmp_path):
+    from kanshan_pet.domain.history import QuestionTurn
+
+    repo = SqliteHistoryRepository(tmp_path)
+    try:
+        ids = [repo.save_screenshot(image()) for _ in range(105)]
+        repo.save_turn(ids[0], QuestionTurn("合成问题", "合成回答"))
+        repo.save_note("note", "独立合成笔记", "digest")
+        directory = tmp_path / "screenshots"
+        unrelated = directory / "unrelated.png"
+        unrelated.write_bytes(b"unrelated")
+        (directory / f"{ids[1].value}.png").unlink()
+        assert len(repo.list_screenshots()) == 100
+        assert len(repo.list_screenshots(query="合成问题")) == 1
+        assert repo.delete_all_screenshots() == 105
+        assert repo.list_screenshots() == repo.list_screenshots(query="合成问题") == ()
+        assert repo.load_turns(ids[0]) == ()
+        assert repo._connection.execute("SELECT count(*) FROM question_search").fetchone() == (0,)
+        assert tuple(directory.iterdir()) == (unrelated,)
+        assert repo.list_notes()[0].text == "独立合成笔记"
+        assert repo.delete_all_screenshots() == 0
+        assert repo.load_original(repo.save_screenshot(image())) is not None
+    finally:
+        repo.close()
+
+
+def test_delete_all_database_failure_restores_every_original(tmp_path):
+    repo = SqliteHistoryRepository(tmp_path)
+    try:
+        ids = [repo.save_screenshot(image()) for _ in range(3)]
+        repo._connection.execute(
+            "CREATE TRIGGER reject_bulk BEFORE DELETE ON screenshots "
+            f"WHEN OLD.id = '{ids[1].value}' "
+            "BEGIN SELECT RAISE(ABORT, 'injected bulk failure'); END"
+        )
+        repo._connection.commit()
+        with pytest.raises(Exception, match="injected bulk failure"):
+            repo.delete_all_screenshots()
+        assert {item.id for item in repo.list_screenshots()} == set(ids)
+        assert all(repo.load_original(key) is not None for key in ids)
+        assert not list((tmp_path / "screenshots").glob("*.delete"))
+    finally:
+        repo.close()
+
+
+def test_delete_all_rename_failure_restores_previously_staged_images(tmp_path, monkeypatch):
+    import os
+
+    repo = SqliteHistoryRepository(tmp_path)
+    try:
+        ids = [repo.save_screenshot(image()) for _ in range(3)]
+        original_replace = os.replace
+        staged = []
+
+        def replace(source, destination):
+            if destination.suffix == ".delete":
+                staged.append(source)
+                if len(staged) == 2:
+                    raise OSError("injected file failure")
+            return original_replace(source, destination)
+
+        monkeypatch.setattr(os, "replace", replace)
+        with pytest.raises(OSError, match="injected file failure"):
+            repo.delete_all_screenshots()
+        assert len(staged) == 2
+        assert {item.id for item in repo.list_screenshots()} == set(ids)
+        assert all(repo.load_original(key) is not None for key in ids)
+        assert not list((tmp_path / "screenshots").glob("*.delete"))
+    finally:
+        repo.close()
+
+
+def test_delete_all_cleanup_failure_keeps_recovery_file_until_reopen(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    repo = SqliteHistoryRepository(tmp_path)
+    try:
+        key = repo.save_screenshot(image())
+        repo.save_screenshot(image())
+        repo.save_note("note", "独立笔记", "digest")
+        leftover = tmp_path / "screenshots" / f"{key.value}.delete"
+        unlink = Path.unlink
+
+        def fail_once(path, *args, **kwargs):
+            if path == leftover:
+                raise PermissionError("injected cleanup failure")
+            return unlink(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", fail_once)
+            with pytest.raises(OSError, match="image cleanup failed"):
+                repo.delete_all_screenshots()
+        assert repo.list_screenshots() == ()
+        assert leftover.is_file()
+        assert list((tmp_path / "screenshots").glob("*.delete")) == [leftover]
+    finally:
+        repo.close()
+    reopened = SqliteHistoryRepository(tmp_path)
+    try:
+        assert reopened.list_screenshots() == ()
+        assert not leftover.exists()
+        assert reopened.list_notes()[0].text == "独立笔记"
+    finally:
+        reopened.close()

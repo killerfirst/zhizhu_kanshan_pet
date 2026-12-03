@@ -177,7 +177,7 @@
       }
     ]
   },
-  "idle_action_interval_ms": 25000,
+  "idle_action_interval_ms": 10000,
   "idle_actions": [
     {
       "file": "idle_computer.gif",

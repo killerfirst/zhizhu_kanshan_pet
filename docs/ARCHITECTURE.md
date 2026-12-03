@@ -89,7 +89,7 @@ flowchart LR
 | `ImageFrame` | `QImage`（进程内） | 有效、非空、具有捕获时的屏幕坐标元数据；不序列化到知识服务 |
 | `OCRItem` | `text: str`, `score: float`（RapidOCR 的逐行真实分数） | 分数范围按引擎契约校验；它是模型分数，不是识别正确率，不得伪造或单独作为自动确认依据 |
 | `OCRResult` | `text: str`, `items: tuple[OCRItem,...]`, `structured_text: str = ""`, `task_id` | `text` 保持现有阅读顺序全文；有识别项时逐项保留真实分数；`structured_text` 是 Worker 基于 RapidOCR 框/行生成的版式增强文本，缺失/异常时回退 `text`；空结果返回空文本/空项 |
-| `QuestionContext` | `text`, `source_task_id`, `material`, `intent`, `question` | 后三个字段用于本地历史。`text` 是用户审阅确认的请求正文，HTTP 只发送 `{request_id, question}` |
+| `QuestionContext` | `text`, `source_task_id`, `material`, `intent`, `question`, `answer_mode` | material/intent/question 用于本地历史。`text` 是确认正文，HTTP 发送 `{request_id, question}` 及可选 `answer_mode`；模式不新增持久字段 |
 | `AnimationState` | `idle / clicked / dragging / reading / thinking / answering / error` | 逻辑动画状态；`TaskState` 映射到它；缺可选状态时用**当前装扮 idle**，禁止跨装扮 |
 | `OutfitManifest` | `display_size`, `animations`（核心必选 + 可选状态）, `variants`, `idle_actions`, `preview` | 一套装扮的动画清单；核心必选 `idle/clicked/dragging`；文件必须在当前装扮目录内；路径/尺寸校验 |
 | `PetPreferences` | `active_outfit`, `idle_variant`, `idle_actions_enabled` | 本地 JSON 偏好；原子写；损坏可恢复；不含密钥/截图/识别内容 |
@@ -110,7 +110,7 @@ flowchart LR
 | `OCRService` | QProcess 生命周期、单请求分发、IPC 编解码、超时和有界恢复；按需启动与空闲退出 | 当前公开入口 `start() -> None`; `recognize(task_id: TaskId, image: ImageFrame) -> bool`; `cancel(task_id: TaskId) -> bool`; `shutdown() -> None`; `state` 只读；响应信号带 task_id。`recognize` 为正常业务启动入口，空闲阈值暂为内部常量；调用不阻塞 GUI |
 | `OCRWorker` | 从 stdin 接受协议帧、模型初始化一次、逐条识别、stdout 输出协议帧 | `run() -> int`; 单请求输入包含版本、request_id 和图像字节/路径载荷（具体编码待 PoC）；结果/错误输出严格一行 JSON；诊断日志写 stderr |
 | `QuestionContextBuilder` | 从 OCR 结果生成可审阅草稿，不自行外发、不推断问题 | `build(result: OCRResult) -> QuestionContextDraft`; 优先使用 `structured_text`，缺失回退 `text`；输入无可用文本返回 `NoRecognizedText` |
-| `KnowledgeClient` | 调用自有 FastAPI 知识服务，硬超时、取消和响应校验 | `ask(context: QuestionContext, task_id: TaskId) -> bool`; `cancel(task_id: TaskId) -> bool`; 请求只含确认后的问题文本和关联 ID；服务错误转为 `KnowledgeError`；默认为请求设 305 秒总上限 |
+| `KnowledgeClient` | 调用自有 FastAPI 知识服务，硬超时、取消和响应校验 | `ask(context: QuestionContext, task_id: TaskId) -> bool`; `cancel(task_id: TaskId) -> bool`; 请求只含确认后的问题文本、关联 ID 与可选回答模式；服务错误转为 `KnowledgeError`；默认为请求设 305 秒总上限 |
 | `HistoryRepository` | 历史记录唯一读写边界 | `save(entry: HistoryEntry) -> None`; `get(entry_id: str) -> HistoryEntry | None`; `search(query: str, limit: int) -> Sequence[HistoryEntry]`; `delete(entry_id: str) -> bool`; SQL/迁移错误显式上抛 `HistoryError`。此接口待保存策略批准 |
 | `OutfitCatalogLoader`（04.2 已验收） | 在现有角色根目录发现 `classic` 与 `outfits/*`，调用 04.1 单包加载器校验；失败不加载半套 | `discover() -> tuple[OutfitChoice, ...]`；`load(outfit_id) -> CharacterCatalog`，未知/非法包抛 `ValueError`；v2 使用根包尺寸校验 |
 | 活动装扮解析（04.2 已验收） | `PetWindow` 唯一持有活动 `CharacterCatalog`；`domain/outfit.py` 的 `resolve_animation(catalog, state)` 只解析传入的包 | 缺可选状态返回活动包 `idle`，禁止跨装扮；未另建第二份可变 `ActiveOutfitResolver` |
@@ -121,19 +121,19 @@ flowchart LR
 | `WindowsCaptureHotkey`（04.4） | GUI 线程注册、过滤和释放 Win32 截图快捷键 | 与主窗口按钮和桌宠右键走同一截图入口；冲突时首页显示提示 |
 | `ScreenshotHistoryWindow`（04.5） | 内嵌截图列表、缩略图、原图预览 | 历史线程逐张派生内存缩略图；删除和 90 天过期沿用原图规则 |
 | `AnswerCard`（Phase 03.6，已实现且获用户人工验收确认） | 长回答阅读面 | `show_answer` / `reposition` / `copy_full_answer` / `hide_card`；Qt 只读 Markdown、滚动、选中/复制、关闭/重开；`PetWindow` 持有；显示不主动激活，点击正文后可聚焦。分流与视觉依据见 `docs/design/ANSWER-DISPLAY.md`、`.scratch/answer_show/SPEC.md` |
-| `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；V1 请求/响应形状不变；服务端已将固定看山人格与五任务规则放在 system 消息，把确认文本放在 user 消息；仍只收文本；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
-| `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: UUID) -> ProviderAnswer`; 只由后端调用；最多 5 个密钥由 `server/.secrets/zhihu-agent-secrets.json` 在应用启动时加载；仅 401/403 按配置顺序尝试下一个密钥；限流、服务错误、网络错误、超时和无效响应立即失败；每次请求从首项开始；使用 `zhida-thinking-1p5` 非流式请求；messages 为 system 人格 + user 任务/材料；无图像分支；连接阶段超时 5 秒、单次 Provider 尝试绝对时限 60 秒、响应上限 1 MiB |
+| `Knowledge API` | 校验客户端输入、调用服务器端适配器、返回标准响应 | `POST /v1/answers` 请求 `{request_id: UUID, question: str, answer_mode?: "fast" / "deep"}`，响应 `{request_id: UUID, answer: str}`；问题首尾去空白后限 1–4000 字符；2026-12-03 扩展可选模式，缺省沿用深度模型，非法值返回 422；响应形状不变；服务端把固定人格、任务及模式指导放在 system 消息，确认文本放在 user 消息；不接收图像；错误形状为 `{error: {code, message, retryable}}`。输入 422、缺少服务端密钥 503、上游限流 429、上游超时 504、认证 Secret 全部拒绝 `provider_secrets_exhausted` 502、其他上游错误 502 |
+| `ZhihuAgentAdapter` | 服务端供应商协议转换及凭据注入 | `ask(question: str, request_id: UUID, *, answer_mode: AnswerMode \| None = None) -> ProviderAnswer`; 只由后端调用；最多 5 个密钥由 `server/.secrets/zhihu-agent-secrets.json` 在应用启动时加载；仅 401/403 按配置顺序尝试下一个密钥；限流、服务错误、网络错误、超时和无效响应立即失败；每次请求从首项开始；按模式选择 `zhida-fast-1p5` / `zhida-thinking-1p5` 非流式请求，缺省仍为深度；不接受客户端直接指定模型，不自动降级；messages 为 system 人格 + user 任务/材料；无图像分支；连接阶段超时 5 秒、单次 Provider 尝试绝对时限 60 秒、响应上限 1 MiB |
 
-Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户端只向自有服务发送确认后的问题及任务 UUID；服务端从被 Git 忽略的本地 JSON 文件读取最多 5 个 Access Secret。应用启动时校验配置，修改后重启生效；缺失/空配置时健康检查仍可用，问答返回配置错误。只有上游 401/403 会逐项回退，其他失败立即返回。客户端请求超过 30 秒时桌宠说明仍在等待并允许继续或停止；总请求最长 305 秒，Qt 界面不阻塞。上游成功时只提取 `choices[0].message.content`，不将 `reasoning_content` 展示为回答。以上自动化测试不证明知乎实际账号已获授权或真实接口调用成功。
+Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户端只向自有服务发送确认后的问题、任务 UUID 与可选回答模式；服务端从被 Git 忽略的本地 JSON 文件读取最多 5 个 Access Secret。应用启动时校验配置，修改后重启生效；缺失/空配置时健康检查仍可用，问答返回配置错误。只有上游 401/403 会逐项回退，其他失败立即返回。客户端请求超过 30 秒时桌宠说明仍在等待并允许继续或停止；总请求最长 305 秒，Qt 界面不阻塞。上游成功时只提取 `choices[0].message.content`，不将 `reasoning_content` 展示为回答。以上自动化测试不证明知乎实际账号已获授权或真实接口调用成功。
 
 ### 本地截图历史与可扩展菜单（已实现并通过 Windows 人工验收）
 
-- 范围为本地保存用户主动框选的完整原图、菜单打开历史列表、查看单张原图和删除单条记录；成功截图后立即保存，OCR 失败不取消归档；现有框选取消流程不变。“清空全部”不在范围内。
+- 范围为本地保存用户主动框选的完整原图、菜单打开历史列表、查看单张原图、删除单条及经确认删除全部历史；成功截图后立即保存，OCR 失败不取消归档；现有框选取消流程不变。
 - 原图作为客户端本地 PNG 文件保存在 `QStandardPaths.AppLocalDataLocation/screenshots/`。SQLite 保存图片元数据及问答历史，90 天后自动清理。图片不上传网络。
 - 数据访问由应用层协调，UI 不直接读写 SQLite 或图片文件。既有唯一写入边界 `HistoryRepository` 管理截图元数据和对应原图；删除操作保持两者一致，失败明确呈现，避免静默制造孤立历史记录。
 - 图片/数据库 I/O 不阻塞 GUI。`AppController` 持有 `HistoryController`，后者管理单一历史工作线程及其 Repository；请求/结果经 Qt 信号返回 GUI 线程，并由应用退出流程有界关闭。
 - 04.4 的统一入口接收主窗口、右键、首次引导和 Win32 快捷键的主动事件。打开选区时收起主窗口和旧任务提示，选区自身提供操作引导。工作线程、OCR IPC 和请求协议沿用既有契约。
-- 04.5 在历史线程通过现有 Repository 读取原图，逐张下采样为 `QImage`，GUI 收到信号后显示。离开历史页时释放列表中的内存缩略图，再次浏览时从有效原图生成。原图删除与 90 天过期由现有 Repository 执行。
+- 04.5 在历史线程通过现有 Repository 读取原图，逐张下采样为 `QImage`，GUI 收到信号后显示。离开历史页时释放列表中的内存缩略图，再次浏览时从有效原图生成。原图删除与 90 天过期由现有 Repository 执行。2026-12-03 新增全部删除：确认后在历史线程中停止待处理缩略图，校验所有记录的原图路径并将存在的原图暂存为 `.delete`，在单个 SQLite 事务中删除全部截图及级联问答/FTS5 索引，提交后清理暂存文件；事务或移动失败恢复已暂存原图，提交后清理失败沿用启动恢复机制。界面禁用重复提交，废弃旧查询/预览结果并重新加载。独立笔记不删除，存储格式不变。
 
 ### 同截图追问、历史检索与投喂（Phase 05，已实现并获用户人工验收确认）
 
@@ -147,7 +147,7 @@ Server 问答契约（2026-11-21，密钥配置扩展于 2026-11-22）：客户�
 - `PetWindow` 仍是单个角色窗口，负责鼠标输入与本地角色状态。真实拖拽释放时可调用纯位置计算，根据当前屏幕可用区域和已批准阈值决定贴边；点击、拖拽中断和程序关闭不得触发吸附。吸附仅改变 UI 位置，不改变 GIF 素材、OCR 或后端接口。
 - 由 `PetWindow` 持有并关闭一个独立 `DialogueBubble` 顶层 Qt 窗口，避免把文字塞进固定 128×128 的角色窗口。它负责漫画风格绘制、文本度量/分页、逐字显示、跟随定位、隐藏和定时器释放；所有 QWidget 操作限定 GUI 线程。用户已确认本轮 Windows 人工验收通过；本次收尾未重复执行。
 - UI 展示入口 `PetWindow.show_message(text: str, *, kind: Literal["interaction", "answer", "feedback", "status"] = "interaction", task_id: str | None = None) -> None` 用于本地台词、任务反馈及短纯文字回答。`QuestionController` 校验为当前任务的 `answer_ready(task_id, answer)` 经 `AppController` 到 `PetWindow._show_answer`，后者按结构与 `DialogueBubble.fits_answer_on_one_page` 的实际分页能力分流。短答进入气泡，长答进入按需创建的 `AnswerCard`。当前回答作为 `Answer | None` 保存在 `PetWindow` 内。主窗口「查看当前回答」可重开气泡或结果卡。新任务、失败、取消及应用退出清理当前回答与入口。结果卡只负责展示，日常台词不抢占回答气泡。当前问答接线见 `.scratch/server/SPEC.md` 和 `docs/reports/server-answer-integration.md`，03.6 实施证据见 `docs/reports/answer-display.md`。
-- 本地日常台词选择是 UI 内的有限、可测试互动策略；按 click/drag_release 选择各自台词池并以既有随机概率触发，不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
+- 本地日常台词选择是 UI 内的有限、可测试互动策略；按 click/drag_release 选择各自台词池并以既有 30% 概率触发；`PetWindow` 持有会话级 `DialogueLineSelector`，复用 `ShuffleBag` 为两类互动独立维护剩余索引，初始化过滤空白和重复台词。未触发及任务反馈阻止展示时不抽取，切换装扮沿用台词池，重启重新洗牌；不扩展 `QuestionController` 的业务状态，不创建通用事件总线。对话框尺寸以全文和屏幕可用区预先计算，逐字更新只改变可见文字，不让外框每字抖动；长文本完整分页，不静默丢失内容。
 
 ### OCR 质量反馈增补（产品需求及默认提示阈值已批准）
 

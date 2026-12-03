@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
+from kanshan_pet.domain.question import AnswerMode
+
 
 class ContentKind(StrEnum):
     CODE = "代码"
@@ -17,11 +19,20 @@ class ContentKind(StrEnum):
 
 
 class Intent(StrEnum):
-    EXPLAIN = "解释"
+    SIMPLE_EXPLAIN = "简单解释"
+    DEEP_EXPLAIN = "深入解释"
     CHECK = "找错/检查"
     SUMMARIZE = "总结"
     TRANSLATE = "翻译"
     EXTRACT = "提取信息"
+
+    @property
+    def answer_mode(self) -> AnswerMode | None:
+        if self is Intent.SIMPLE_EXPLAIN:
+            return "fast"
+        if self is Intent.DEEP_EXPLAIN:
+            return "deep"
+        return None
 
 
 @dataclass(frozen=True)
@@ -32,12 +43,12 @@ class IntentAdvice:
 
 
 _RECOMMENDATIONS = {
-    ContentKind.ERROR: (Intent.CHECK, Intent.EXPLAIN, Intent.EXTRACT),
-    ContentKind.CODE: (Intent.EXPLAIN, Intent.CHECK, Intent.EXTRACT),
-    ContentKind.TABLE: (Intent.EXTRACT, Intent.SUMMARIZE, Intent.EXPLAIN),
-    ContentKind.FORMULA: (Intent.EXPLAIN, Intent.CHECK, Intent.EXTRACT),
-    ContentKind.ARTICLE: (Intent.SUMMARIZE, Intent.EXTRACT, Intent.TRANSLATE),
-    ContentKind.OTHER: (Intent.EXPLAIN, Intent.SUMMARIZE, Intent.EXTRACT),
+    ContentKind.ERROR: (Intent.CHECK, Intent.SIMPLE_EXPLAIN, Intent.DEEP_EXPLAIN),
+    ContentKind.CODE: (Intent.SIMPLE_EXPLAIN, Intent.DEEP_EXPLAIN, Intent.CHECK),
+    ContentKind.TABLE: (Intent.EXTRACT, Intent.SIMPLE_EXPLAIN, Intent.DEEP_EXPLAIN),
+    ContentKind.FORMULA: (Intent.SIMPLE_EXPLAIN, Intent.DEEP_EXPLAIN, Intent.CHECK),
+    ContentKind.ARTICLE: (Intent.SUMMARIZE, Intent.SIMPLE_EXPLAIN, Intent.DEEP_EXPLAIN),
+    ContentKind.OTHER: (Intent.SIMPLE_EXPLAIN, Intent.DEEP_EXPLAIN, Intent.SUMMARIZE),
 }
 
 _ERROR_MARKER = re.compile(r"Traceback|\b\w*(?:Error|Exception)\b|\braise\b|报错|异常|错误", re.I)

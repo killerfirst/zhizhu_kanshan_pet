@@ -42,3 +42,14 @@ def test_provider_messages_keep_confirmed_question_separate_from_instructions():
     assert messages[1]["content"] == question
     assert "看山" in messages[0]["content"]
     assert question not in messages[0]["content"]
+
+
+@pytest.mark.parametrize("mode", [None, "fast", "deep"])
+def test_request_accepts_only_explicit_answer_modes(mode):
+    request = AnswerRequest(request_id=uuid4(), question="synthetic", answer_mode=mode)
+    assert request.answer_mode == mode
+
+
+def test_request_rejects_arbitrary_model_id():
+    with pytest.raises(ValidationError):
+        AnswerRequest(request_id=uuid4(), question="synthetic", answer_mode="zhida-agent")

@@ -234,3 +234,32 @@ def test_fastapi_keeps_provider_errors_safe_and_bounded(outcome, status_code, er
     assert len(captured) == 1
     assert "sensitive upstream" not in response.text
     assert adapter._client.is_closed
+
+
+def test_explicit_fast_mode_traverses_client_fastapi_and_real_adapter_with_fake_transport(qt_app):
+    captured = []
+
+    def handler(request):
+        captured.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "short answer"}}]})
+
+    adapter = ZhihuAgentAdapter(
+        access_secrets=("synthetic-secret",), transport=httpx.MockTransport(handler)
+    )
+    api = create_app(adapter=adapter)
+    client = KnowledgeClient(base_url="http://service.test", transport=httpx.ASGITransport(app=api))
+    answers = QSignalSpy(client.answer_ready)
+    context = QuestionContext(
+        source_task_id=uuid4(), text="任务：简单解释\n合成材料", answer_mode="fast"
+    )
+    try:
+        assert client.ask(context)
+        assert _wait(answers, client.answer_ready)
+        assert captured[0]["model"] == "zhida-fast-1p5"
+        assert "60～100" in captured[0]["messages"][0]["content"]
+        assert captured[0]["messages"][1]["content"] == context.text
+    finally:
+        closed = QSignalSpy(client.closed)
+        client.close()
+        assert _wait(closed, client.closed)
+        asyncio.run(adapter.aclose())

@@ -83,3 +83,24 @@ def test_long_multiline_text_is_not_truncated():
     assert len(messages[1]["content"]) == 4000
     assert messages[1]["content"] == question
     assert "```python\nx = 1\n```\n|甲|乙|" in messages[1]["content"]
+
+
+def test_persona_encourages_curiosity_and_adapts_follow_up_without_inventing_memory():
+    question = "请回答本轮追问：\n看不懂\n\n用户已确认的首轮文本：\n合成数学问题"
+    system, user = build_provider_messages(question)
+    guidance = system["content"]
+    assert "好奇" in guidance and "学习伙伴" in guidance
+    assert "换一种" in guidance and "具体例子" in guidance
+    assert "本轮追问" in guidance and "未发送" in guidance
+    assert "不声称记得" in guidance
+    assert user == {"role": "user", "content": question}
+
+
+def test_persona_keeps_knowledge_notes_objective_and_avoids_forced_playfulness():
+    question = "任务：把以下对话整理成一份可独立阅读的中文知识笔记。\n合成对话"
+    system, user = build_provider_messages(question)
+    guidance = system["content"]
+    assert "知识笔记" in guidance and "不加入角色闲聊" in guidance
+    assert "不添加对话之外的事实" in guidance
+    assert "幽默" in guidance and "过度卖萌" in guidance
+    assert user == {"role": "user", "content": question}

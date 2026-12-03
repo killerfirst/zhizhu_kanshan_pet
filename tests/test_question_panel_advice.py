@@ -13,21 +13,21 @@ def _draft(text="材料", warning=None):
     return QuestionContextDraft(source_task_id=uuid4(), text=text, quality_warning=warning)
 
 
-def test_review_opens_with_three_unselected_hints_and_more_two(qt_app):
+def test_review_opens_with_three_unselected_hints_and_more_three(qt_app):
     panel = QuestionPanel()
     emitted = QSignalSpy(panel.ask_requested)
     panel.show_draft(_draft("Traceback (most recent call last):\nValueError: bad"))
     assert ContentKind.ERROR.value in panel.content_kind_label.text()
     assert [button.text() for button in panel.recommended_buttons] == [
         Intent.CHECK.value,
-        Intent.EXPLAIN.value,
-        Intent.EXTRACT.value,
+        Intent.SIMPLE_EXPLAIN.value,
+        Intent.DEEP_EXPLAIN.value,
     ]
     assert all(not button.isChecked() for button in panel.intent_buttons.values())
     assert all(not button.isVisible() for button in panel.remaining_buttons)
     assert panel.own_question_button.isVisible()
     panel.more_button.click()
-    assert len([button for button in panel.remaining_buttons if button.isVisible()]) == 2
+    assert len([button for button in panel.remaining_buttons if button.isVisible()]) == 3
     assert emitted.count() == 0
     panel.close()
 
@@ -36,12 +36,12 @@ def test_intent_can_be_selected_changed_and_cleared_without_editing_material(qt_
     panel = QuestionPanel()
     panel.show_draft(_draft("原材料"))
     panel.editor.setPlainText("人工修改后的材料")
-    panel.intent_buttons[Intent.EXPLAIN].click()
-    assert panel.intent_buttons[Intent.EXPLAIN].isChecked()
-    assert panel.intent_buttons[Intent.EXPLAIN].text().startswith("✓ ")
+    panel.intent_buttons[Intent.SIMPLE_EXPLAIN].click()
+    assert panel.intent_buttons[Intent.SIMPLE_EXPLAIN].isChecked()
+    assert panel.intent_buttons[Intent.SIMPLE_EXPLAIN].text().startswith("✓ ")
     panel.intent_buttons[Intent.CHECK].click()
-    assert not panel.intent_buttons[Intent.EXPLAIN].isChecked()
-    assert panel.intent_buttons[Intent.EXPLAIN].text() == Intent.EXPLAIN.value
+    assert not panel.intent_buttons[Intent.SIMPLE_EXPLAIN].isChecked()
+    assert panel.intent_buttons[Intent.SIMPLE_EXPLAIN].text() == Intent.SIMPLE_EXPLAIN.value
     assert panel.intent_buttons[Intent.CHECK].isChecked()
     panel.intent_buttons[Intent.CHECK].click()
     assert all(not button.isChecked() for button in panel.intent_buttons.values())
@@ -82,7 +82,7 @@ def test_composed_question_uses_current_edit_and_cannot_double_submit(qt_app):
     requested = QSignalSpy(panel.ask_requested)
     panel.show_draft(draft)
     panel.editor.setPlainText("已审阅材料")
-    panel.intent_buttons[Intent.EXPLAIN].click()
+    panel.intent_buttons[Intent.SIMPLE_EXPLAIN].click()
     panel.supplement_editor.setPlainText("这个结论为什么成立？")
     assert requested.count() == 0
     panel.ask_button.click()
@@ -90,21 +90,24 @@ def test_composed_question_uses_current_edit_and_cannot_double_submit(qt_app):
     assert requested.count() == 1
     context = requested.at(0)[0]
     assert context.source_task_id == draft.source_task_id
-    assert context.text == "任务：解释\n识别材料：\n已审阅材料\n补充问题：\n这个结论为什么成立？"
+    assert context.answer_mode == "fast"
+    assert (
+        context.text == "任务：简单解释\n识别材料：\n已审阅材料\n补充问题：\n这个结论为什么成立？"
+    )
     panel.close()
 
 
 def test_empty_ocr_allows_manual_question_but_intent_alone_cannot_submit(qt_app):
     panel = QuestionPanel()
     panel.show_draft(_draft(""))
-    panel.intent_buttons[Intent.EXPLAIN].click()
+    panel.intent_buttons[Intent.SIMPLE_EXPLAIN].click()
     assert not panel.ask_button.isEnabled()
     assert panel.retry_button.isEnabled()
     panel.supplement_editor.setPlainText("人工输入的问题")
     assert panel.ask_button.isEnabled()
     requested = QSignalSpy(panel.ask_requested)
     panel.ask_button.click()
-    assert requested.at(0)[0].text == "任务：解释\n补充问题：\n人工输入的问题"
+    assert requested.at(0)[0].text == "任务：简单解释\n补充问题：\n人工输入的问题"
     panel.close()
 
 
@@ -112,7 +115,7 @@ def test_length_checks_final_text_and_gives_actionable_hint(qt_app):
     panel = QuestionPanel()
     panel.show_draft(_draft("a" * 3990))
     assert panel.ask_button.isEnabled()
-    panel.intent_buttons[Intent.EXPLAIN].click()
+    panel.intent_buttons[Intent.SIMPLE_EXPLAIN].click()
     assert not panel.ask_button.isEnabled()
     assert "4000" in panel.length_label.text()
     assert "缩短" in panel.length_label.text()
@@ -153,3 +156,20 @@ def test_error_unlocks_review_controls_for_explicit_retry(qt_app):
     assert requested.count() == 2
     assert "修改后的问题" in requested.at(1)[0].text
     panel.close()
+
+
+def test_deep_explanation_has_an_explicit_mode_and_other_tasks_keep_default(qt_app):
+    panel = QuestionPanel()
+    requested = QSignalSpy(panel.ask_requested)
+    try:
+        panel.show_draft(_draft("材料"))
+        panel.intent_buttons[Intent.DEEP_EXPLAIN].click()
+        panel.ask_button.click()
+        assert requested.at(0)[0].answer_mode == "deep"
+        assert requested.at(0)[0].intent == "深入解释"
+        panel.show_draft(_draft("材料"))
+        panel.intent_buttons[Intent.SUMMARIZE].click()
+        panel.ask_button.click()
+        assert requested.at(1)[0].answer_mode is None
+    finally:
+        panel.close()

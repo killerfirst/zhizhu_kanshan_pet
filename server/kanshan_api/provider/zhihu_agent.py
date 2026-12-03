@@ -11,11 +11,13 @@ from uuid import UUID
 
 import httpx
 
+from ..contracts import AnswerMode
 from ..errors import KnowledgeServiceError
 from ..prompt import build_provider_messages
 
 ZHIHU_AGENT_URL = "https://developer.zhihu.com/v1/chat/completions"
 DEFAULT_MODEL = "zhida-thinking-1p5"
+ANSWER_MODELS = {"fast": "zhida-fast-1p5", "deep": DEFAULT_MODEL}
 MAX_RESPONSE_BYTES = 1024 * 1024
 logger = logging.getLogger(__name__)
 
@@ -46,14 +48,16 @@ class ZhihuAgentAdapter:
             timeout=httpx.Timeout(60.0, connect=5.0),
         )
 
-    async def ask(self, question: str, request_id: UUID) -> ProviderAnswer:
+    async def ask(
+        self, question: str, request_id: UUID, *, answer_mode: AnswerMode | None = None
+    ) -> ProviderAnswer:
         del request_id  # The provider contract has no request ID field.
         if not self._access_secrets:
             raise KnowledgeServiceError("provider_not_configured", "知乎服务尚未配置。", 503, False)
 
         payload = {
-            "model": self._model,
-            "messages": build_provider_messages(question),
+            "model": ANSWER_MODELS[answer_mode] if answer_mode is not None else self._model,
+            "messages": build_provider_messages(question, answer_mode=answer_mode),
             "stream": False,
         }
         for secret in self._access_secrets:

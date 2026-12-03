@@ -3,6 +3,8 @@
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from kanshan_pet.domain.conversation import DEEP_EXPLANATION_PROMPT
+
 
 class FollowUpActions(QWidget):
     requested = Signal(str)
@@ -10,7 +12,7 @@ class FollowUpActions(QWidget):
 
     PRESETS = (
         ("看不懂", "我没看懂，请用更通俗、循序渐进的方式重新解释。"),
-        ("深入解释", "请进一步深入解释原理、关键细节及推导过程。"),
+        ("深入解释", DEEP_EXPLANATION_PROMPT),
         ("举个例子", "请结合一个具体例子帮助我理解。"),
     )
 

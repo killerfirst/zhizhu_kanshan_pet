@@ -1,4 +1,4 @@
-"""Browsable local screenshot history with original-image preview and single delete."""
+"""Browsable local screenshot history with original-image preview and deletion."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from kanshan_pet.application.history_controller import HistoryController
 from kanshan_pet.domain.history import ScreenshotHistoryItem, ScreenshotId
 
-from .desktop_theme import WIDGET_STYLE
+from .desktop_theme import WIDGET_STYLE, PixelButton
 from .feeding_drag import FeedingThumbnail
 
 
@@ -94,6 +94,7 @@ class ScreenshotHistoryWindow(QWidget):
         parent: QWidget | None = None,
         *,
         confirm_delete: Callable[[ScreenshotHistoryItem], bool] | None = None,
+        confirm_delete_all: Callable[[], bool] | None = None,
         embedded: bool = False,
         feeding=None,
     ) -> None:
@@ -108,6 +109,9 @@ class ScreenshotHistoryWindow(QWidget):
         self._dragging_thumbnail = False
         self._refresh_after_drag = False
         self._confirm_delete = confirm_delete or self._ask_delete
+        self._confirm_delete_all = confirm_delete_all or self._ask_delete_all
+        self._delete_all_id = ""
+        self._delete_all_notice = ""
         self._thumbnails: dict[ScreenshotId, QLabel] = {}
         self._requested_image_id: ScreenshotId | None = None
         self._preview_id: ScreenshotId | None = None
@@ -118,6 +122,10 @@ class ScreenshotHistoryWindow(QWidget):
         self.search.setAccessibleName("搜索问答历史")
         self.search.setClearButtonEnabled(True)
         self.search.setMaxLength(4000)
+        self.delete_all_button = PixelButton("全部删除", self, tone="rust")
+        self.delete_all_button.setToolTip("删除全部本地历史截图及关联问答，保留知识笔记")
+        self.delete_all_button.clicked.connect(self._delete_all)
+        self._update_delete_all_button()
         self._search_timer = QTimer(self, interval=180, singleShot=True)
         self._search_timer.timeout.connect(self.refresh)
         self.search.textChanged.connect(self._queue_search)
@@ -128,7 +136,10 @@ class ScreenshotHistoryWindow(QWidget):
         layout = QVBoxLayout(self)
         if embedded:
             layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.search)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(self.search, 1)
+        toolbar.addWidget(self.delete_all_button)
+        layout.addLayout(toolbar)
         layout.addWidget(self.status)
         layout.addWidget(self.record_list)
         history.screenshots_listed.connect(self._show_items)
@@ -153,6 +164,7 @@ class ScreenshotHistoryWindow(QWidget):
             self.cancel_feed.hide()
             self.cancel_feed.clicked.connect(lambda: feeding.cancel())
             feeding.status.connect(self._feed_status)
+            feeding.busy_changed.connect(self._update_delete_all_button)
             actions = QHBoxLayout()
             actions.addWidget(self.feed_status, 1)
             actions.addWidget(self.cancel_feed)
@@ -162,6 +174,8 @@ class ScreenshotHistoryWindow(QWidget):
 
     def refresh(self) -> None:
         self._search_timer.stop()
+        if self._delete_all_id:
+            return
         if self._dragging_thumbnail:
             self._refresh_after_drag = True
             return
@@ -173,6 +187,8 @@ class ScreenshotHistoryWindow(QWidget):
             self._history.list_screenshots()
 
     def _queue_search(self) -> None:
+        if self._delete_all_id:
+            return
         self._query_id = ""
         self.status.setText("正在搜索问答…")
         self.record_list.setEnabled(False)
@@ -220,6 +236,8 @@ class ScreenshotHistoryWindow(QWidget):
             dialog.close()
 
     def _show_items(self, items) -> None:
+        if self._delete_all_id:
+            return
         if self._dragging_thumbnail:
             self._refresh_after_drag = True
             return
@@ -296,6 +314,9 @@ class ScreenshotHistoryWindow(QWidget):
             self.status.setText(f"显示 {len(items)} 张匹配截图" if items else "没有匹配的问答")
         else:
             self.status.setText(f"显示 {len(items)} 张截图" if items else "没有已保存的截图")
+        if self._delete_all_notice:
+            self.status.setText(self._delete_all_notice)
+            self._delete_all_notice = ""
 
     def _open_turns(self, screenshot_id: ScreenshotId) -> None:
         self.close_preview()
@@ -304,7 +325,9 @@ class ScreenshotHistoryWindow(QWidget):
         self._history.load_turns(screenshot_id, self._turns_id)
 
     def _history_operation(self, name: str, request_id: str, result: object) -> None:
-        if name in ("save_turn", "save_note", "delete_note"):
+        if name == "delete_all_screenshots" and request_id == self._delete_all_id:
+            self._finish_delete_all(int(result))
+        elif name in ("save_turn", "save_note", "delete_note"):
             self._refresh_if_visible()
         elif name == "load_turns" and self.isVisible() and request_id == self._turns_id:
             self._turns_id = ""
@@ -339,6 +362,9 @@ class ScreenshotHistoryWindow(QWidget):
             self.status.setText(f"已读取 {len(result)} 轮问答")
 
     def _operation_failed(self, name: str, request_id: str) -> None:
+        if name == "delete_all_screenshots" and request_id == self._delete_all_id:
+            self._finish_delete_all(None)
+            return
         if not self.isVisible():
             return
         if name == "search" and request_id == self._query_id:
@@ -351,11 +377,13 @@ class ScreenshotHistoryWindow(QWidget):
 
     def _start_drag(self) -> None:
         self._dragging_thumbnail = True
+        self._update_delete_all_button()
         self.feed_status.setText("在看山身上松手即发送问答文字，按 Esc 取消。")
         self.drag_started.emit()
 
     def _finish_drag(self, dropped: bool) -> None:
         self._dragging_thumbnail = False
+        self._update_delete_all_button()
         if not dropped:
             self.feed_status.setText("已取消拖放。请拖到看山身上再松手。")
         self.drag_finished.emit(dropped)
@@ -405,21 +433,72 @@ class ScreenshotHistoryWindow(QWidget):
         self.status.setText("已读取截图原图")
 
     def _delete(self, item: ScreenshotHistoryItem) -> None:
-        if self._confirm_delete(item):
+        if not self._delete_all_id and self._confirm_delete(item):
             self._history.delete_screenshot(item.id)
+
+    def _update_delete_all_button(self, *_args) -> None:
+        self.delete_all_button.setEnabled(
+            hasattr(self._history, "delete_all_screenshots")
+            and not self._delete_all_id
+            and not self._dragging_thumbnail
+            and not getattr(self._feeding, "busy", False)
+        )
+
+    def _delete_all(self) -> None:
+        if not self.delete_all_button.isEnabled() or not self._confirm_delete_all():
+            return
+        if not self.delete_all_button.isEnabled():
+            return
+        self._delete_all_id = uuid4().hex
+        self._delete_all_notice = ""
+        self._search_timer.stop()
+        self._query_id = ""
+        self.close_preview()
+        self.search.setEnabled(False)
+        self.record_list.setEnabled(False)
+        self._update_delete_all_button()
+        self.status.setText("正在删除全部历史截图…")
+        self._history.delete_all_screenshots(self._delete_all_id)
+
+    def _finish_delete_all(self, count: int | None) -> None:
+        self._delete_all_id = ""
+        self.search.setEnabled(True)
+        self.record_list.setEnabled(True)
+        self._update_delete_all_button()
+        if count is None:
+            self._delete_all_notice = "全部删除失败或清理未完成，请检查历史记录，必要时重启后重试。"
+        else:
+            self._thumbnails.clear()
+            self.record_list.clear()
+            self._delete_all_notice = f"已删除 {count} 张历史截图及关联问答。"
+        self.status.setText(self._delete_all_notice)
+        if self.isVisible():
+            self.refresh()
+
+    def _ask_delete_all(self) -> bool:
+        answer = QMessageBox.warning(
+            self,
+            "全部删除",
+            "确定删除全部历史截图及关联问答吗？\n"
+            "包括当前搜索结果之外的记录，此操作无法撤销。\n"
+            "已生成的知识笔记会保留。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _after_delete(self, screenshot_id: ScreenshotId, success: bool) -> None:
         if self._requested_image_id == screenshot_id:
             self._requested_image_id = None
         if self._preview_id == screenshot_id and self.preview_dialog is not None:
             self.preview_dialog.close()
-        if not self.isVisible():
+        if not self.isVisible() or self._delete_all_id:
             return
         self.status.setText("已删除截图" if success else "截图记录已不存在")
         self.refresh()
 
     def _show_error(self, operation: str, message: str) -> None:
-        if not self.isVisible():
+        if not self.isVisible() or self._delete_all_id:
             return
         self.status.setText(f"{operation}失败：{message}")
         if operation == "delete":

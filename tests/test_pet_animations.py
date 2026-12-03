@@ -352,6 +352,36 @@ def test_player_uses_visible_alpha_for_hit_region(qt_app):
     player.stop()
 
 
+@pytest.mark.parametrize("outfit_id", ["pixel-christmas", "pixel-office"])
+def test_pixel_outfits_render_at_matching_visible_size(qt_app, outfit_id):
+    from kanshan_pet.ui.animation_catalog import DEFAULT_MANIFEST
+    from kanshan_pet.ui.animation_player import AnimationPlayer
+    from kanshan_pet.ui.outfit_catalog_loader import OutfitCatalogLoader
+
+    loader = OutfitCatalogLoader(DEFAULT_MANIFEST.parent)
+
+    def visible_boxes(catalog):
+        player = AnimationPlayer(display_size=catalog.display_size)
+        specs = [*catalog.animations.values(), *catalog.variants["clicked"], *catalog.idle_actions]
+        boxes = {}
+        try:
+            for spec in specs:
+                assert player.play(spec.path.name, spec)
+                # play() renders frame zero synchronously; compare the same frame of each pack.
+                assert not player.hit_region.isEmpty(), spec.path.name
+                boxes[spec.path.name] = player.hit_region.boundingRect()
+        finally:
+            player.clear()
+        return boxes
+
+    reference = visible_boxes(loader.load("pixel"))
+    actual = visible_boxes(loader.load(outfit_id))
+    assert len(reference) == 20
+    assert actual.keys() == reference.keys()
+    for filename, box in reference.items():
+        assert actual[filename] == box, filename
+
+
 def test_player_switches_without_leaving_old_movie_running(qt_app):
     from kanshan_pet.ui.animation_catalog import load_catalog
     from kanshan_pet.ui.animation_player import AnimationPlayer

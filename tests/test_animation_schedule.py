@@ -46,7 +46,7 @@ def test_pixel_outfit_is_complete_calibrated_and_switchable(qt_app, tmp_path):
     assert catalog.animations.keys() == classic.animations.keys()
     assert len(catalog.variants["clicked"]) == 6
     assert len(catalog.idle_actions) == 4
-    assert catalog.idle_action_interval_ms == classic.idle_action_interval_ms
+    assert catalog.idle_action_interval_ms == classic.idle_action_interval_ms == 10_000
     specs = [*catalog.animations.values(), *catalog.variants["clicked"], *catalog.idle_actions]
     classic_specs = [
         *classic.animations.values(),
@@ -71,6 +71,7 @@ def test_pixel_outfit_is_complete_calibrated_and_switchable(qt_app, tmp_path):
     pet = PetWindow(preference_store=store)
     try:
         assert pet.switch_outfit("pixel")
+        assert pet._idle_action_timer.interval() == 10_000
         assert pet.active_outfit_id == "pixel"
         assert Path(pet._player.active_movie.fileName()) == catalog.animations["idle"].path
         assert not pet._player.current_pixmap.isNull()
@@ -154,7 +155,7 @@ def test_ambient_random_schedule_and_task_preemption(qt_app, tmp_path):
     pet = PetWindow(controller, preference_store=PreferenceStore(tmp_path / "prefs.json"))
     pet.show()
     try:
-        assert 25000 <= pet._idle_action_timer.interval() <= 50000
+        assert pet._idle_action_timer.interval() == 10_000
         assert pet._idle_action_timer.isActive()
         seen = []
         for _ in range(8):
@@ -182,6 +183,7 @@ def test_ambient_random_schedule_and_task_preemption(qt_app, tmp_path):
             controller.change(TaskState.CANCELLED)
             assert pet._player.active_name == "idle"
             assert pet._idle_action_timer.isActive()
+            assert pet._idle_action_timer.interval() == 10_000
         assert len(set(seen[:4])) == len(set(seen[4:])) == 4
         assert all(a != b for a, b in zip(seen, seen[1:], strict=False))
     finally:

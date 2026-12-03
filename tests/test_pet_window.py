@@ -659,7 +659,7 @@ def test_release_without_screen_keeps_drag_position(window, monkeypatch):
 def test_click_and_drag_use_one_owned_bubble_and_keep_gifs(window, qt_app, monkeypatch):
     from kanshan_pet.ui import pet_window
 
-    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: event)
+    monkeypatch.setattr(pet_window.DialogueLineSelector, "choose_line", lambda self, event: event)
     bubble = window.findChild(DialogueBubble)
     assert bubble is not None
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
@@ -702,7 +702,7 @@ def test_click_and_drag_use_one_owned_bubble_and_keep_gifs(window, qt_app, monke
 def test_answer_is_not_replaced_by_local_dialogue(window, monkeypatch):
     from kanshan_pet.ui import pet_window
 
-    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: "local")
+    monkeypatch.setattr(pet_window.DialogueLineSelector, "choose_line", lambda self, event: "local")
     window.show_message("  ")
     bubble = window.findChild(DialogueBubble)
     assert not bubble.isVisible()
@@ -735,7 +735,9 @@ def test_no_text_feedback_bypasses_daily_pool_and_resists_daily_interaction(qt_a
         "choose_feedback_line",
         lambda event, rng: "对不起啊，我看不清，再拍一次吧。",
     )
-    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: "日常台词")
+    monkeypatch.setattr(
+        pet_window.DialogueLineSelector, "choose_line", lambda self, event: "日常台词"
+    )
     controller = FakeController()
     window = PetWindow(app_controller=controller)
     try:
@@ -755,7 +757,9 @@ def test_no_text_feedback_bypasses_daily_pool_and_resists_daily_interaction(qt_a
 def test_invalid_interactions_never_start_dialogue(window, monkeypatch):
     from kanshan_pet.ui import pet_window
 
-    monkeypatch.setattr(pet_window, "choose_line", lambda event, rng: "unexpected")
+    monkeypatch.setattr(
+        pet_window.DialogueLineSelector, "choose_line", lambda self, event: "unexpected"
+    )
     bubble = window.findChild(DialogueBubble)
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
     QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
@@ -1450,3 +1454,34 @@ def test_secret_exhaustion_is_shown_as_safe_pet_failure(qt_app):
     assert "synthetic" not in "".join(bubble._pages)
     assert pet._question_panel.ask_button.isEnabled()
     pet.close()
+
+
+def test_click_dialogues_draw_whole_round_and_keep_progress_after_outfit_switch(
+    qt_app, tmp_path, monkeypatch
+):
+    from kanshan_pet.infrastructure.preferences import PreferenceStore
+    from kanshan_pet.ui.dialogue_lines import LINES
+
+    lines = ("line A", "line B", "line C", "line D")
+    monkeypatch.setitem(LINES, "click", lines)
+    pet = PetWindow(preference_store=PreferenceStore(tmp_path / "prefs.json"))
+    pet.show()
+    qt_app.processEvents()
+    try:
+        monkeypatch.setattr(pet._dialogue_rng, "random", lambda: 0.0)
+        bubble = pet.findChild(DialogueBubble)
+        seen = []
+        for index in range(8):
+            if index == 1:
+                assert pet.switch_outfit("pixel")
+                pet.show_message("protected feedback", kind="feedback")
+                QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+                assert bubble._pages == ("protected feedback",)
+                bubble.dismiss()
+            QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+            assert bubble.isVisible() and bubble.message_kind == "interaction"
+            seen.append(bubble._pages[0])
+        assert set(seen[:4]) == set(seen[4:]) == set(lines)
+        assert all(a != b for a, b in zip(seen, seen[1:], strict=False))
+    finally:
+        pet.close()

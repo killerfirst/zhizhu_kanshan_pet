@@ -369,6 +369,50 @@ class SqliteHistoryRepository:
             raise OSError("screenshot metadata was deleted but image cleanup failed") from exc
         return True
 
+    def delete_all_screenshots(self) -> int:
+        """Clear every screenshot, not just the currently displayed page or query."""
+        self._check_thread()
+        moved: list[tuple[Path, Path]] = []
+        tombstones: list[Path] = []
+        try:
+            with self._connection:
+                self._connection.execute("BEGIN IMMEDIATE")
+                paths = [
+                    self._image_path(row[0])
+                    for row in self._connection.execute("SELECT relative_path FROM screenshots")
+                ]
+                for path in paths:
+                    tombstone = path.with_suffix(".delete")
+                    if path.exists():
+                        if tombstone.exists():
+                            raise OSError("screenshot already has a deletion recovery file")
+                        os.replace(path, tombstone)
+                        moved.append((path, tombstone))
+                    tombstones.append(tombstone)
+                # Foreign keys and the existing delete trigger remove turns and FTS rows.
+                count = self._connection.execute("DELETE FROM screenshots").rowcount
+        except Exception:
+            for path, tombstone in reversed(moved):
+                try:
+                    os.replace(tombstone, path)
+                except OSError:
+                    # Keep a recovery file rather than destroying the original on failure.
+                    logger.exception("could not restore screenshot %s", path)
+            raise
+
+        cleanup_error = None
+        for tombstone in tombstones:
+            try:
+                tombstone.unlink(missing_ok=True)
+            except OSError as exc:
+                cleanup_error = exc
+                logger.exception("could not remove deleted screenshot file %s", tombstone)
+        if cleanup_error is not None:
+            raise OSError(
+                "screenshot metadata was deleted but image cleanup failed"
+            ) from cleanup_error
+        return count
+
     def _prune_expired(self) -> None:
         expiry = (self._now() - RETENTION).isoformat()
         rows = self._connection.execute(

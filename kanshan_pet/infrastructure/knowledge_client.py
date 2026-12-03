@@ -140,10 +140,13 @@ class KnowledgeClient(QObject):
             )
             return
         try:
+            payload = {"request_id": str(task_id), "question": context.text}
+            if context.answer_mode is not None:
+                payload["answer_mode"] = context.answer_mode
             async with client.stream(
                 "POST",
                 f"{self._base_url}/v1/answers",
-                json={"request_id": str(task_id), "question": context.text},
+                json=payload,
             ) as response:
                 content_length = response.headers.get("content-length")
                 if content_length:

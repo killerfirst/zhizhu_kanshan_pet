@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from kanshan_pet.domain.task import TaskId
 
 LOW_CONFIDENCE_THRESHOLD = 0.98
+AnswerMode = Literal["fast", "deep"]
 
 
 class OCRItem(BaseModel):
@@ -67,6 +68,7 @@ class QuestionContext(QuestionContextDraft):
     material: str = ""
     intent: str = ""
     question: str = ""
+    answer_mode: AnswerMode | None = None
 
     @field_validator("text")
     @classmethod

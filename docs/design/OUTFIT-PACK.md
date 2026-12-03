@@ -48,7 +48,7 @@ assets/characters/kanshan/
 | 动画项 `repeat` | 布尔值。等待/持续状态为 `true`，一次性状态为 `false`；具体见状态表。 |
 | 动画项 `max_duration_ms` | 非负整数；`repeat=false` 时必须为正，作为一次性动作的有界播放时长。 |
 | `variants` | 可选映射：已有状态名到动画项列表。变体与主状态 `repeat` 相同，路径/裁剪/时长规则相同。 |
-| `idle_actions`、`idle_action_interval_ms` | 可选一次性待机小动作列表及非负整数最短间隔；列表非空时间隔必须为正，实际等待在该值至两倍之间随机抽取，所有动作 `repeat=false`。 |
+| `idle_actions`、`idle_action_interval_ms` | 可选一次性待机小动作列表及非负整数固定等待时间（毫秒）；列表非空时间隔必须为正。基础待机达到该时间后随机抽取一个动作，所有动作 `repeat=false`。经典、像素均配置为 10000。 |
 
 v2 当前没有 `preview` 字段，也没有活动包索引或安装元数据。后续若要加入，应先审查格式兼容影响。
 
@@ -69,3 +69,5 @@ uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel
 ```
 
 校准工具测量所有帧的可见范围与播放时间，更新裁剪框和一次性动作时限，不改 GIF 内容；仍有空文件的装扮会整体跳过。经典装扮素材更换后可使用 `--outfit classic`，也可省略参数校准所有完整装扮。更换后重启桌宠，检查装扮可用性及动画衔接。
+
+圣诞围巾（`pixel-christmas`）、打工（`pixel-office`）与原像素装扮的 320×320 素材具有相同的对应动作可见范围。三者均已校准 20 个动画的 `source_box`，不直接使用全画布 `[0, 0, 320, 320]`，避免透明留白导致人物缩小。后续替换这两套素材时，可将校准命令的 `--outfit` 参数改为对应目录名。

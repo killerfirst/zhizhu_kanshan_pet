@@ -80,14 +80,17 @@ def test_composed_review_keeps_v1_text_only_payload(qt_app):
     )
     context = QuestionContext(
         source_task_id=uuid4(),
-        text=compose_question_text("已审阅材料", Intent.EXPLAIN, "为什么？"),
+        text=compose_question_text("已审阅材料", Intent.SIMPLE_EXPLAIN, "为什么？"),
+        answer_mode="fast",
     )
     answers = QSignalSpy(client.answer_ready)
     assert captured == []
     assert client.ask(context, context.source_task_id)
     assert _wait(answers, client.answer_ready)
     _finish(client, QSignalSpy(client.closed))
-    assert captured == [{"request_id": str(context.source_task_id), "question": context.text}]
+    assert captured == [
+        {"request_id": str(context.source_task_id), "question": context.text, "answer_mode": "fast"}
+    ]
 
 
 def test_knowledge_client_maps_http_error_without_exposing_body(qt_app):
@@ -354,7 +357,6 @@ def test_non_object_http_error_emits_failure_and_allows_retry(qt_app):
         assert failures.count() == 2
     finally:
         _finish(client, QSignalSpy(client.closed))
-
 
 
 def test_malformed_http_error_payload_maps_without_raising(qt_app):

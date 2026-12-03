@@ -78,6 +78,9 @@ class _HistoryWorker(QObject):
 
     @Slot(str, str, object)
     def run_operation(self, name: str, request_id: str, operation: object) -> None:
+        if name == "delete_all_screenshots":
+            self._thumbnail_timer.stop()
+            self._pending_thumbnails.clear()
         try:
             self._require_repository()
             result = operation(self._repository)
@@ -258,6 +261,9 @@ class HistoryController(QObject):
     def delete_screenshot(self, screenshot_id: ScreenshotId) -> None:
         if not self._closing:
             self._delete_requested.emit(screenshot_id.value)
+
+    def delete_all_screenshots(self, request_id: str) -> None:
+        self._run("delete_all_screenshots", request_id, lambda repo: repo.delete_all_screenshots())
 
     def shutdown(self) -> None:
         if not self._closing:

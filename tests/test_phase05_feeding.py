@@ -333,7 +333,9 @@ def test_conversation_presets_send_once_and_keep_unsubmitted_draft(qt_app, monke
         task_id = question.begin_capture()
         complete_capture(capture)
         ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="source"))
-        question.confirm_and_ask(task_id, QuestionContext(source_task_id=task_id, text="q"))
+        question.confirm_and_ask(
+            task_id, QuestionContext(source_task_id=task_id, text="q", answer_mode="fast")
+        )
         knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="首轮回答"))
         pet._bubble.follow_up_actions.custom_button.click()
         dialog = pet._follow_up_dialog
@@ -348,6 +350,7 @@ def test_conversation_presets_send_once_and_keep_unsubmitted_draft(qt_app, monke
         presets["举个例子"].click()
         assert len(knowledge.requests) == 2
         assert "请结合一个具体例子帮助我理解。" in knowledge.requests[-1][0].text
+        assert knowledge.requests[-1][0].answer_mode == "fast"
         assert question.follow_up_pending
         assert all(not button.isEnabled() for button in presets.values())
         presets["看不懂"].click()
@@ -359,6 +362,7 @@ def test_conversation_presets_send_once_and_keep_unsubmitted_draft(qt_app, monke
         dialog.editor.clear()
         presets["深入解释"].click()
         assert question.follow_up_pending
+        assert knowledge.requests[-1][0].answer_mode == "deep"
         dialog.cancel_button.click()
         assert not dialog.editor.toPlainText()
 

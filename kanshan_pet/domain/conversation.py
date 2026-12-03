@@ -76,6 +76,9 @@ def _conversation_context(
     return _bounded_text(sections, limit=limit)
 
 
+DEEP_EXPLANATION_PROMPT = "请进一步深入解释原理、关键细节及推导过程。"
+
+
 def follow_up_text(original: str, turns: tuple[QuestionTurn, ...], question: str) -> str:
     if not 0 < len(question.strip()) <= MAX_FOLLOW_UP_LENGTH:
         raise ValueError("追问须为 1–800 个字符。")
