@@ -36,6 +36,8 @@ def test_pixel_outfit_is_complete_calibrated_and_switchable(qt_app, tmp_path):
     assert [(choice.outfit_id, choice.available) for choice in choices] == [
         ("classic", True),
         ("pixel", True),
+        ("pixel-christmas", True),
+        ("pixel-office", True),
     ]
     assert choices[1].display_name == "像素看山"
     assert not choices[1].reason

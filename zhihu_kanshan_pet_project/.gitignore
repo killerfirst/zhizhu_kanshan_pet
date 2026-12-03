@@ -1,0 +1,38 @@
+# Python and uv
+__pycache__/
+*.py[cod]
+*.pyd
+.Python
+.venv/
+.uv-cache/
+.ruff_cache/
+.pytest_cache/
+pytest-cache-files-*/
+.coverage
+htmlcov/
+
+# Build and package output
+build/
+dist/
+*.egg-info/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+server/.secrets/
+
+# Application data and local experiments
+*.sqlite
+*.sqlite3
+*.db
+.scratch/
+.references/
+/刘看山素材/
+
+# Editor and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini

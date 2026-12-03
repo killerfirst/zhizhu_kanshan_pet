@@ -1,0 +1,33 @@
+{
+  "feeding_wait": {
+    "file": "feeding_wait.gif",
+    "repeat": true,
+    "source_box": [
+      66,
+      15,
+      248,
+      330
+    ]
+  },
+  "feeding_celebrate": {
+    "file": "feeding_celebrate.gif",
+    "repeat": false,
+    "source_box": [
+      62,
+      27,
+      269,
+      322
+    ],
+    "max_duration_ms": 1800
+  },
+  "feeding_thinking": {
+    "file": "feeding_thinking.gif",
+    "repeat": true,
+    "source_box": [
+      73,
+      22,
+      221,
+      333
+    ]
+  }
+}
