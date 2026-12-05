@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .desktop_theme import UI_ASSETS, WIDGET_STYLE, PixelButton, style_native_caption
+from .first_time_guide import FirstTimeGuide
 from .idle_preference_picker import IdlePreferencePicker
 from .knowledge_notes_page import KnowledgeNotesPage
 from .outfit_picker import OutfitPicker
@@ -85,6 +86,10 @@ class MainWindow(QWidget):
             self._nav.addButton(button, index)
             side.addWidget(button)
         side.addStretch()
+        self.guide_button = QPushButton("新手教程", sidebar)
+        self.guide_button.setProperty("role", "nav")
+        self.guide_button.clicked.connect(pet.open_first_time_guide)
+        side.addWidget(self.guide_button)
         divider = QFrame(sidebar)
         divider.setObjectName("navDivider")
         divider.setFrameShape(QFrame.Shape.HLine)
@@ -105,7 +110,8 @@ class MainWindow(QWidget):
         self._home_portrait.setAccessibleName("经典像素看山")
         self._home_sprite = QPixmap(str(UI_ASSETS / "kanshan-pixel.png"))
         self._hero.addWidget(self._home_portrait, alignment=Qt.AlignmentFlag.AlignCenter)
-        self._hero_compact: bool | None = None
+        self._guide_active = False
+        self._hero_mode: tuple[bool, bool, bool, bool] | None = None
         actions = QVBoxLayout()
         actions.setSpacing(13)
         self.capture_button = PixelButton("开始截图", self)
@@ -177,7 +183,11 @@ class MainWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(sidebar)
-        layout.addWidget(self._pages, 1)
+        self._content_layout = QVBoxLayout()
+        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_layout.setSpacing(0)
+        self._content_layout.addWidget(self._pages, 1)
+        layout.addLayout(self._content_layout, 1)
         self._reflow_home()
 
     def resizeEvent(self, event) -> None:
@@ -186,15 +196,24 @@ class MainWindow(QWidget):
 
     def _reflow_home(self) -> None:
         compact = self.width() < 620
-        if compact == self._hero_compact:
+        # The docked lesson reserves vertical space. Use a small side-by-side
+        # hero on compact windows where it fits, rather than stacking controls
+        # into an area too short for the capture and answer buttons.
+        stacked = compact and not self._guide_active
+        show_portrait = not self._guide_active or self.width() >= 470
+        mode = (compact, stacked, self._guide_active, show_portrait)
+        if mode == self._hero_mode:
             return
-        self._hero_compact = compact
+        self._hero_mode = mode
         self._sidebar.setFixedWidth(144 if compact else 172)
         self._hero.setDirection(
-            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+            QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight
         )
         self._hero.setSpacing(10 if compact else 24)
-        art_size = QSize(82, 98) if compact else QSize(136, 176)
+        if compact and self._guide_active:
+            art_size = QSize(48, 60)
+        else:
+            art_size = QSize(82, 98) if compact else QSize(136, 176)
         self._home_portrait.setPixmap(
             self._home_sprite.scaled(
                 art_size,
@@ -202,11 +221,20 @@ class MainWindow(QWidget):
                 Qt.TransformationMode.FastTransformation,
             )
         )
+        self._home_portrait.setVisible(show_portrait)
+        self._update_hero_minimum()
+
+    def _update_hero_minimum(self) -> None:
+        self._hero.invalidate()
+        self._hero_widget.setMinimumHeight(
+            self._hero.minimumSize().height() if self._guide_active else 0
+        )
 
     def set_hotkey_status(self, status: str) -> None:
         self.hotkey_status.setText(status)
         self.hotkey_status.setVisible(bool(status) and status != HOTKEY_TEXT)
         self._hotkey_keys.setVisible(status == HOTKEY_TEXT)
+        self._update_hero_minimum()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -248,6 +276,29 @@ class MainWindow(QWidget):
             self._pet._update_outfit_options()
         elif index == 3:
             self._pet._update_idle_options()
+
+    def guide_targets(self) -> tuple[tuple[QWidget, ...], ...]:
+        """Actual home-page controls used as the three spotlight anchors."""
+        return (
+            (self.capture_button, self.answer_button, self._nav.button(0)),
+            tuple(button for i in (1, 4) if (button := self._nav.button(i)) is not None),
+            (self._nav.button(2), self._nav.button(3)),
+        )
+
+    def create_guide(self) -> FirstTimeGuide:
+        guide = FirstTimeGuide(self, self.guide_targets(), sidebar=self._sidebar)
+        self._content_layout.addWidget(guide)
+        guide.step_changed.connect(self._show_guide_step)
+        guide.active_changed.connect(self._set_guide_active)
+        return guide
+
+    def _set_guide_active(self, active: bool) -> None:
+        self._guide_active = active
+        self._reflow_home()
+
+    def _show_guide_step(self, step: int) -> None:
+        if step == 0:
+            self.show_page(0)
 
     def closeEvent(self, event) -> None:
         if self.history is not None:

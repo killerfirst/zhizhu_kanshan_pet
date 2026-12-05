@@ -217,8 +217,26 @@ def test_first_time_ack_and_restart(qt_app, tmp_path):
         restarted.close()
 
 
-def test_first_time_menu_and_guide_capture_once(qt_app, tmp_path):
-    for entry in ("menu", "guide"):
+def test_first_time_marks_completion_only_at_end_of_walkthrough(qt_app, tmp_path):
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    pet = PetWindow()
+    pet.show()
+    pet.offer_first_time_guide(store)
+    try:
+        guide = pet._first_time_guide
+        guide.next_button.click()
+        assert guide.isVisible() and not store.is_completed()
+        guide.next_button.click()
+        assert guide.isVisible() and not store.is_completed()
+        guide.next_button.click()
+        assert not guide.isVisible() and store.is_completed()
+        assert pet._main_window.isVisible()
+    finally:
+        pet.close()
+
+
+def test_first_time_menu_and_guide_capture_preserve_progress(qt_app, tmp_path):
+    for entry in ("menu", "guide", "home"):
         controller = StatefulController()
         store = FirstTimeStore(tmp_path / f"{entry}.ini")
         pet = PetWindow(controller)
@@ -227,15 +245,22 @@ def test_first_time_menu_and_guide_capture_once(qt_app, tmp_path):
         assert pet._first_time_guide.isVisible()
         if entry == "menu":
             pet._menu._buttons_by_label["截图识别"].click()
-        else:
+        elif entry == "guide":
             pet._first_time_guide.capture_button.click()
+        else:
+            pet._main_window.capture_button.click()
         assert controller.state == TaskState.CAPTURING
-        assert store.is_completed()
+        assert not store.is_completed()
         assert not pet._first_time_guide.isVisible()
+        assert not pet._main_window.isVisible()
+        controller.change(TaskState.OCR_PENDING)
+        assert pet._first_time_guide.isVisible()
+        assert pet._first_time_guide.step == 0
+        assert not store.is_completed()
         pet.close()
 
 
-def test_first_time_unfinished_reappears_and_task_hides(qt_app, tmp_path):
+def test_first_time_unfinished_reappears_and_task_does_not_hide(qt_app, tmp_path):
     store = FirstTimeStore(tmp_path / "first_time.ini")
     controller = StatefulController()
     pet = PetWindow(controller)
@@ -243,7 +268,7 @@ def test_first_time_unfinished_reappears_and_task_hides(qt_app, tmp_path):
     pet.offer_first_time_guide(store)
     assert pet._first_time_guide.isVisible()
     controller.change(TaskState.OCR_PENDING, uuid4())
-    assert not pet._first_time_guide.isVisible()
+    assert pet._first_time_guide.isVisible()
     assert not store.is_completed()
     pet.close()
     restarted = PetWindow()
@@ -267,7 +292,8 @@ def test_first_time_failed_write_only_hides_for_session(qt_app, tmp_path):
     pet.close()
 
 
-def test_first_time_hidden_guide_menu_capture_still_completes(qt_app, tmp_path):
+@pytest.mark.parametrize("outcome", [TaskState.CANCELLED, TaskState.FAILED, TaskState.OCR_PENDING])
+def test_capture_restore_keeps_later_step_even_on_failure(qt_app, tmp_path, outcome):
     controller = StatefulController()
     calls = []
     original = controller.begin_capture
@@ -281,25 +307,107 @@ def test_first_time_hidden_guide_menu_capture_still_completes(qt_app, tmp_path):
     pet = PetWindow(controller)
     pet.show()
     pet.offer_first_time_guide(store)
-    controller.change(TaskState.OCR_PENDING, uuid4())
-    assert not pet._first_time_guide.isVisible()
+    guide = pet._first_time_guide
+    guide.next_button.click()
+    assert guide.step == 1
     pet._menu._buttons_by_label["截图识别"].click()
     assert calls == [True]
-    assert store.is_completed()
+    assert not guide.isVisible() and guide.active
+    controller.change(outcome)
+    assert guide.isVisible() and guide.step == 1
+    assert not store.is_completed()
+    guide.next_button.click()
+    assert guide.step == 2
     pet.close()
 
 
-def test_first_time_guide_follows_pet_and_closes(qt_app, tmp_path):
+def test_first_time_guide_stays_with_main_window_and_closes(qt_app, tmp_path):
     pet = PetWindow()
     pet.show()
     pet.offer_first_time_guide(FirstTimeStore(tmp_path / "first_time.ini"))
-    original = pet._first_time_guide.pos()
+    main = pet._main_window
+    guide = pet._first_time_guide
+    assert guide.parentWidget() is main
     pet.move(pet.x() - 30, pet.y() - 30)
     qt_app.processEvents()
-    assert pet._first_time_guide.pos() != original
-    guide = pet._first_time_guide
+    assert main.rect().contains(guide.geometry())
+    main.close()
+    assert not guide.isVisible()
+    pet.open_main_window()
+    assert guide.isVisible() and guide.step == 0
     pet.close()
     assert not guide.isVisible()
+
+
+def test_first_time_can_replay_from_main_window_without_rewriting_marker(
+    qt_app, tmp_path, monkeypatch
+):
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    assert store.mark_completed()
+    pet = PetWindow()
+    pet.show()
+    pet.offer_first_time_guide(store)
+    monkeypatch.setattr(store, "mark_completed", lambda: pytest.fail("unnecessary marker write"))
+    try:
+        pet.open_main_window()
+        main = pet._main_window
+        main.guide_button.click()
+        guide = pet._first_time_guide
+        assert guide.isVisible()
+        guide.next_button.click()
+        guide.dismiss_button.click()
+        assert not guide.isVisible()
+        main.guide_button.click()
+        assert guide.isVisible()
+        assert "截图" in guide.title.text()
+        guide.dismiss_button.click()
+        assert main.isVisible()
+        assert store.is_completed()
+    finally:
+        pet.close()
+
+
+def test_manual_guide_available_while_asking_and_does_not_restart_active_step(qt_app, tmp_path):
+    controller = StatefulController()
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    assert store.mark_completed()
+    pet = PetWindow(controller)
+    pet.show()
+    pet.offer_first_time_guide(store)
+    try:
+        controller.change(TaskState.ASK_PENDING, uuid4())
+        pet.open_main_window()
+        pet._main_window.guide_button.click()
+        guide = pet._first_time_guide
+        assert guide.isVisible() and guide.step == 0
+        guide.next_button.click()
+        pet._main_window.guide_button.click()
+        assert guide.isVisible() and guide.step == 1
+        assert controller.state == TaskState.ASK_PENDING
+        guide.next_button.click()
+        guide.next_button.click()
+        assert not guide.isVisible() and controller.state == TaskState.ASK_PENDING
+    finally:
+        pet.close()
+
+
+def test_request_guide_during_selection_resumes_after_selection(qt_app, tmp_path):
+    controller = StatefulController()
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    assert store.mark_completed()
+    pet = PetWindow(controller)
+    pet.show()
+    pet.offer_first_time_guide(store)
+    try:
+        pet.begin_desktop_capture()
+        pet.open_first_time_guide()
+        guide = pet._first_time_guide
+        assert guide.active and not guide.isVisible()
+        assert not pet._main_window.isVisible()
+        controller.change(TaskState.CANCELLED)
+        assert guide.isVisible() and guide.step == 0
+    finally:
+        pet.close()
 
 
 def test_completed_first_time_does_not_rewrite_on_later_capture(qt_app, tmp_path, monkeypatch):

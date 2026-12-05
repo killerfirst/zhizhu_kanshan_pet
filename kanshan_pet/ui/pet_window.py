@@ -136,6 +136,7 @@ class PetWindow(QWidget):
         self._restore_main_after_cancel = False
         self._first_time_store: FirstTimeStore | None = None
         self._first_time_guide: FirstTimeGuide | None = None
+        self._resume_guide_after_capture = False
         self._first_time_offered = False
         self._first_time_completion_attempted = False
         self._menu.action_triggered.connect(self._on_menu_action)
@@ -372,8 +373,15 @@ class PetWindow(QWidget):
             return
         if self._closed:
             return
-        if self._first_time_guide is not None:
-            self._first_time_guide.hide()
+        if state_value == "capturing":
+            self._suspend_guide_for_capture()
+        elif self._resume_guide_after_capture:
+            self._resume_guide_after_capture = False
+            if self._first_time_guide is not None and self._first_time_guide.active:
+                # CaptureService has left selection. Restore the lesson now,
+                # without waiting for OCR, the review, or the knowledge reply.
+                self.open_main_window(activate=False)
+                self._restore_main_after_cancel = False
         if state_value in {"capturing", "cancelled", "failed"}:
             self._clear_current_answer()
         if state_value not in {"answer_ready", "failed"}:
@@ -777,12 +785,6 @@ class PetWindow(QWidget):
             self.show_message(line)
 
     def moveEvent(self, event) -> None:
-        if (
-            hasattr(self, "_first_time_guide")
-            and self._first_time_guide is not None
-            and self._first_time_guide.isVisible()
-        ):
-            self._position_first_time_guide()
         if hasattr(self, "_bubble") and self._bubble.isVisible():
             screen = (
                 QGuiApplication.screenAt(self.geometry().center())
@@ -908,42 +910,50 @@ class PetWindow(QWidget):
         )
 
     def offer_first_time_guide(self, store: FirstTimeStore) -> None:
-        """Offer the introduction once while this visible window is idle."""
-        if (
-            self._closed
-            or not self.isVisible()
-            or not self._task_is_idle()
-            or self._first_time_offered
-        ):
+        """Offer the introduction once, independently of business-task state."""
+        if self._closed or not self.isVisible() or self._first_time_offered:
             return
         self._first_time_store = store
         self._first_time_offered = True
         if store.is_completed():
             self._first_time_completion_attempted = True
             return
-        guide = FirstTimeGuide(self)
-        guide.capture_requested.connect(self.begin_desktop_capture)
-        guide.dismiss_requested.connect(self._complete_first_time_guide)
-        self._first_time_guide = guide
-        self._position_first_time_guide()
+        self.open_first_time_guide()
 
-    def _position_first_time_guide(self) -> None:
-        guide = self._first_time_guide
-        if guide is None or self._closed:
+    def open_first_time_guide(self) -> None:
+        """Start or resume the walkthrough, even while a question is pending."""
+        if self._closed:
             return
-        screen = (
-            QGuiApplication.screenAt(self.geometry().center())
-            or self.screen()
-            or QGuiApplication.primaryScreen()
-        )
-        if screen is not None:
-            guide.show_at(self.geometry(), screen.availableGeometry())
+        capturing = self._capture_in_progress()
+        self.open_main_window(show=not capturing)
+        window = self._main_window
+        if self._first_time_guide is None:
+            guide = window.create_guide()
+            guide.capture_requested.connect(lambda: self.begin_desktop_capture(return_to_main=True))
+            guide.dismiss_requested.connect(self._complete_first_time_guide)
+            self._first_time_guide = guide
+        self._first_time_guide.start()
+        if capturing:
+            self._resume_guide_after_capture = True
+            window.close()
+
+    def _capture_in_progress(self) -> bool:
+        controller = getattr(self._app_controller, "question_controller", None)
+        return controller is not None and controller.state == TaskState.CAPTURING
+
+    def _suspend_guide_for_capture(self) -> None:
+        guide = self._first_time_guide
+        if guide is not None and guide.active and guide.isVisible():
+            self._resume_guide_after_capture = True
+            self._main_window.close()
 
     def _complete_first_time_guide(self) -> None:
         if self._closed:
             return
-        if self._first_time_guide is not None:
-            self._first_time_guide.hide()
+        if self._first_time_guide is None or not self._first_time_guide.active:
+            return
+        self._first_time_guide.finish()
+        self._resume_guide_after_capture = False
         if self._first_time_completion_attempted:
             return
         self._first_time_completion_attempted = True
@@ -985,7 +995,7 @@ class PetWindow(QWidget):
             if self._main_window is not None:
                 self._main_window.show_page(4)
 
-    def open_main_window(self) -> None:
+    def open_main_window(self, *, activate: bool = True, show: bool = True) -> None:
         if self._closed:
             return
         opening = self._main_window is None
@@ -1002,16 +1012,27 @@ class PetWindow(QWidget):
             window.resize(window.size().boundedTo(frame_budget.size()))
             window.move(frame_budget.center() - window.rect().center())
             self._update_follow_up_button()
-        if self._main_window.isMinimized():
-            self._main_window.showNormal()
-        else:
-            self._main_window.show()
+        if not show or (self._resume_guide_after_capture and self._capture_in_progress()):
+            return
+        window = self._main_window
+        without_activation = Qt.WidgetAttribute.WA_ShowWithoutActivating
+        previous = window.testAttribute(without_activation)
+        if not activate:
+            window.setAttribute(without_activation, True)
+        try:
+            if window.isMinimized():
+                window.showNormal()
+            else:
+                window.show()
+        finally:
+            window.setAttribute(without_activation, previous)
         if opening:
             frame = self._main_window.frameGeometry()
             frame.moveCenter(area.center())
             self._main_window.move(_clamp_to_available(frame.topLeft(), area, frame.size()))
-        self._main_window.raise_()
-        self._main_window.activateWindow()
+        window.raise_()
+        if activate:
+            window.activateWindow()
 
     def begin_desktop_capture(self, *, return_to_main: bool = False) -> None:
         if self._closed or self._app_controller is None:
@@ -1025,12 +1046,12 @@ class PetWindow(QWidget):
                 return
             self._feeding.cancel()
         self._end_celebration()
-        if self._first_time_store is not None and not self._first_time_completion_attempted:
-            self._complete_first_time_guide()
         self._menu.hide()
         self._bubble.dismiss()
         if self._main_window is not None:
             self._restore_main_after_cancel = return_to_main or self._main_window.isActiveWindow()
+            if self._first_time_guide is not None and self._first_time_guide.isVisible():
+                self._resume_guide_after_capture = True
             self._main_window.close()
         self._app_controller.begin_capture()
 
@@ -1196,7 +1217,7 @@ class PetWindow(QWidget):
         if self._follow_up_dialog is not None:
             self._follow_up_dialog.reject()
         if self._first_time_guide is not None:
-            self._first_time_guide.close()
+            self._first_time_guide.finish()
         self._clear_current_answer()
         if self._answer_card is not None:
             self._answer_card.close()

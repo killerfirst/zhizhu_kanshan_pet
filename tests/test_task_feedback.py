@@ -4,6 +4,7 @@ from kanshan_pet.application.ports import CaptureCancelled, CaptureCompleted, Im
 from kanshan_pet.application.question_controller import QuestionController
 from kanshan_pet.domain.question import Answer, OCRResult, QuestionContext, QuestionContextDraft
 from kanshan_pet.domain.task import TaskState
+from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 from kanshan_pet.ui.pet_window import PetWindow
 from PySide6.QtCore import QObject, QRect, Signal
 from PySide6.QtGui import QImage
@@ -131,6 +132,36 @@ def test_full_task_stages_keep_knowledge_behind_confirmation(qt_app):
         assert pet._player.active_name == "answering"
         assert pet._bubble.message_kind == "answer"
         assert pet._bubble._pages == ("synthetic answer",)
+    finally:
+        pet.close()
+
+
+def test_guide_remains_during_real_question_flow_and_turns_pages_while_waiting(qt_app, tmp_path):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    store = FirstTimeStore(tmp_path / "first_time.ini")
+    try:
+        pet.offer_first_time_guide(store)
+        guide = pet._first_time_guide
+        pet._main_window.capture_button.click()
+        task_id = question.task_id
+        assert question.state is TaskState.CAPTURING and not guide.isVisible()
+        complete_capture(capture)
+        assert question.state is TaskState.OCR_PENDING and guide.isVisible()
+        assert guide.step == 0 and not store.is_completed()
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="synthetic source"))
+        assert question.state is TaskState.REVIEW_REQUIRED and guide.isVisible()
+        assert not knowledge.requests
+        pet._question_panel.ask_button.click()
+        assert question.state is TaskState.ASK_PENDING and guide.isVisible()
+        assert len(knowledge.requests) == 1 and guide.step == 0
+        guide.next_button.click()
+        assert guide.step == 1 and question.state is TaskState.ASK_PENDING
+        knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="synthetic answer"))
+        assert question.state is TaskState.ANSWER_READY and guide.isVisible() and guide.step == 1
+        assert not store.is_completed()
+        guide.next_button.click()
+        guide.next_button.click()
+        assert store.is_completed() and not guide.isVisible()
     finally:
         pet.close()
 

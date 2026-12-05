@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 import kanshan_pet.app as app_module
+import pytest
 from kanshan_pet.app import main
 from kanshan_pet.ui.animation_player import AnimationPlayer
 from kanshan_pet.ui.pet_window import PetWindow
@@ -115,19 +116,31 @@ def test_main_creates_exactly_one_pet_window(monkeypatch, qt_app):
         qt_app.processEvents()
 
 
-def test_real_process_first_then_two_restarts(tmp_path):
+@pytest.mark.parametrize("offline_knowledge", [False, True], ids=["real", "offline"])
+def test_real_process_first_then_two_restarts(tmp_path, offline_knowledge):
     script = """
 import sys
 from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 import kanshan_pet.app as app
+from kanshan_pet.application.app_controller import AppController
 from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
+from kanshan_pet.infrastructure.preferences import PreferenceStore
 from kanshan_pet.ui.pet_window import PetWindow
+from tests.test_app_controller_lifecycle import FakeKnowledgeClient
 
 path = Path(sys.argv[1])
 expected = sys.argv[2] == 'show'
 app.FirstTimeStore = lambda: FirstTimeStore(path)
+offline = sys.argv[3] == 'offline'
+app.AppController = lambda: AppController(
+    history_data_dir=path.parent / 'history',
+    knowledge_client=FakeKnowledgeClient() if offline else None,
+)
+app.PetWindow = lambda controller: PetWindow(
+    controller, preference_store=PreferenceStore(path.parent / 'preferences.json')
+)
 
 def verify():
     window = next(w for w in QApplication.topLevelWidgets() if isinstance(w, PetWindow))
@@ -145,7 +158,14 @@ raise SystemExit(app.main(['pet-test']))
     path = tmp_path / "first_time.ini"
     for expected in ("show", "hide", "hide"):
         completed = subprocess.run(
-            [sys.executable, "-c", script, str(path), expected],
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(path),
+                expected,
+                "offline" if offline_knowledge else "real",
+            ],
             env=environment,
             capture_output=True,
             text=True,
