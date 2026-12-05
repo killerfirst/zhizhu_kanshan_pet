@@ -52,3 +52,16 @@ class KnowledgeNote:
     id: str
     created_at: datetime
     text: str
+
+    @property
+    def title(self) -> str:
+        return next(
+            (line.strip("# *\t") for line in self.text.splitlines() if line.strip("# *\t")),
+            "知识笔记",
+        )[:80]
+
+
+@dataclass(frozen=True, slots=True)
+class NoteMatch:
+    note: KnowledgeNote
+    excerpt: str

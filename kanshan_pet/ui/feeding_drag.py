@@ -27,7 +27,11 @@ class FeedingThumbnail(QLabel):
         self.setToolTip("短按住缩略图，再拖动像素饼干喂给看山")
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and not self.pixmap().isNull():
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.screenshot_id is not None
+            and not self.pixmap().isNull()
+        ):
             self._origin = event.position().toPoint()
             self._moved = False
             self._held.start()
@@ -93,3 +97,33 @@ class FeedingThumbnail(QLabel):
             sparkles.stop()
             self.drag_finished.emit(result == Qt.DropAction.CopyAction)
             drag.deleteLater()
+
+
+class AnswerCookie(FeedingThumbnail):
+    """A cookie bound to the exact conversation visible when the drag starts."""
+
+    def __init__(self, parent) -> None:
+        super().__init__(None, parent)
+        self.setPixmap(food_pixmap().scaled(32, 32))
+        self.setFixedSize(32, 32)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setAccessibleName("按住饼干拖给看山，整理当前问答为知识笔记")
+        self.setToolTip("按住饼干拖给看山；松手即发送当前问答文字整理笔记")
+        self.turns = ()
+        self.drag_snapshot = None
+        self.setEnabled(False)
+
+    def set_source(self, screenshot_id, turns=()) -> None:
+        self._reset_hold()
+        self.screenshot_id = screenshot_id
+        self.turns = tuple(turns)
+        self.setEnabled(bool(screenshot_id and turns))
+
+    def _begin_drag(self) -> None:
+        if self.screenshot_id is None or not self.turns:
+            return
+        self.drag_snapshot = (self.screenshot_id, self.turns)
+        try:
+            super()._begin_drag()
+        finally:
+            self.drag_snapshot = None

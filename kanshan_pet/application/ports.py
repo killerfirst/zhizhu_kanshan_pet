@@ -11,6 +11,7 @@ from PySide6.QtGui import QImage
 
 from kanshan_pet.domain.history import (
     KnowledgeNote,
+    NoteMatch,
     QuestionTurn,
     ScreenshotHistoryItem,
     ScreenshotId,
@@ -75,6 +76,8 @@ class HistoryRepository(Protocol):
     def save_note(self, note_id: str, text: str, source_digest: str) -> None: ...
 
     def list_notes(self) -> tuple[KnowledgeNote, ...]: ...
+
+    def search_notes(self, query: str) -> tuple[NoteMatch, ...]: ...
 
     def delete_note(self, note_id: str) -> bool: ...
 

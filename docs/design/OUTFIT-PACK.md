@@ -1,6 +1,6 @@
 # 装扮包格式（Phase 04.1）
 
-> 状态：格式与单包加载已实现；应用内发现/切换属于 04.2，偏好属于 04.3，投喂交互属于 05.4。依据为 `.scratch/dress-up pack/SPEC.md` 与 `PLAN.md`。
+> 状态：装扮包格式、应用内发现与切换、本地偏好和投喂动画均已实现；各阶段验收边界见 [Roadmap](../../ROADMAP.md)。
 
 ## 目录与版本
 
@@ -15,7 +15,7 @@ assets/characters/kanshan/
     animations/*.gif
 ```
 
-`outfit_id` 取目录名，必须以小写 ASCII 字母或数字开头，其后可用小写字母、数字、`_`、`-`；`classic` 保留给根包。v2 不要求 `character.json` 或 `outfit.json`。当前加载器读取指定的单个 manifest，尚不自动扫描装扮目录。
+`outfit_id` 取目录名，必须以小写 ASCII 字母或数字开头，其后可用小写字母、数字、`_`、`-`；`classic` 保留给根包。v2 不要求 `character.json` 或 `outfit.json`。单包加载器读取指定 manifest；应用层 `OutfitCatalogLoader` 会发现包含 manifest 的装扮目录并逐个校验。
 
 ## v2 manifest
 
@@ -71,3 +71,20 @@ uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit pixel
 校准工具测量所有帧的可见范围与播放时间，更新裁剪框和一次性动作时限，不改 GIF 内容；仍有空文件的装扮会整体跳过。经典装扮素材更换后可使用 `--outfit classic`，也可省略参数校准所有完整装扮。更换后重启桌宠，检查装扮可用性及动画衔接。
 
 圣诞围巾（`pixel-christmas`）、打工（`pixel-office`）与原像素装扮的 320×320 素材具有相同的对应动作可见范围。三者均已校准 20 个动画的 `source_box`，不直接使用全画布 `[0, 0, 320, 320]`，避免透明留白导致人物缩小。后续替换这两套素材时，可将校准命令的 `--outfit` 参数改为对应目录名。
+
+## 手动维护、扩展与验收
+
+- **替换动作**：同名透明 GIF 可直接替换，或改清单中的 `file`。运行前述校准工具更新 `source_box` 与一次性动作的 `max_duration_ms`，避免裁剪不全或提前结束。经典根包的投喂补充配置位于 `feeding.json`；旧 `refresh_feeding_assets` 仍可单独校准投喂资源。
+- **增加某个动作的变体**：将 GIF 放入当前装扮的 `animations/`，按现有格式登记到 `variants`，保持与主动作相同的 `repeat`。定时待机小动作登记到 `idle_actions`，当前四套内置装扮均固定等待 10 秒；触发、优先级和洗牌规则以 [动画状态](ANIMATION-STATES.md) 为准。
+- **新增逻辑动作**：仅增加 GIF 不会产生触发事件。状态契约在 `kanshan_pet/domain/outfit.py`，任务映射在 `kanshan_pet/domain/animation_state.py`，点击和拖拽入口在 `kanshan_pet/ui/pet_window.py`；应按工程约束审查新增事件及测试。
+
+新增装扮（以 `winter` 为例）：
+
+1. 在 `kanshan_pet/assets/characters/kanshan/outfits/winter/` 创建 `manifest.json` 和 `animations/`。参考已有有效 v2 装扮，保留与经典包一致的 `display_size`，设置 `schema_version: 2` 和 `display_name`。
+2. 放入 `idle`、`clicked`、`dragging` 等 GIF 并登记到清单；保留的每条素材引用都必须有有效文件。
+3. 根据实际画布设置裁剪框、播放方式与时限；可以运行 `uv run --locked python -m kanshan_pet.refresh_animation_assets --outfit winter` 自动校准。
+4. 重启桌宠，打开主窗口「桌宠装扮」选择新装扮；无效项会给出原因。切换成功会保存该装扮并重置待机选择为基础待机，可在「待机设置」继续修改。
+
+请保留经典包根目录 `animations/`、`manifest.json` 及补充配置，用于默认启动和回退。当前内置装扮为经典看山、像素看山、圣诞围巾看山和打工看山；旧雾紫、黄衣和测试装扮已退役。正式分发前须核查素材授权，见 [第三方声明](../../THIRD_PARTY_NOTICES.md)。
+
+修改素材或调度后，运行 `uv run --locked pytest -q tests/test_pet_animations.py tests/test_pet_window.py tests/test_task_feedback.py`，并在真实 Windows 桌面检查动作、透明区域、比例、点击拖拽与退出。当前验证和限制见 [装扮包格式报告](../reports/outfit-pack-format.md)、[装扮切换报告](../reports/outfit-switching.md) 以及 [Roadmap](../../ROADMAP.md)。

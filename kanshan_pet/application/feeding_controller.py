@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from kanshan_pet.domain.conversation import note_source_digest, note_text
-from kanshan_pet.domain.history import ScreenshotId
+from kanshan_pet.domain.history import QuestionTurn, ScreenshotId
 from kanshan_pet.domain.question import Answer, KnowledgeError, QuestionContext
 
 
@@ -28,6 +28,7 @@ class FeedingController(QObject):
         self._client = knowledge_client
         self._id: UUID | None = None
         self._source_id: ScreenshotId | None = None
+        self._expected_turns: tuple[QuestionTurn, ...] | None = None
         self._stage = ""
         self._text = ""
         self._digest = ""
@@ -51,7 +52,9 @@ class FeedingController(QObject):
     def can_cancel(self) -> bool:
         return self.busy and self._stage != "save_note"
 
-    def begin(self, screenshot_id: ScreenshotId) -> bool:
+    def begin(
+        self, screenshot_id: ScreenshotId, *, expected_turns: tuple[QuestionTurn, ...] | None = None
+    ) -> bool:
         if self._closed:
             return False
         if self.busy:
@@ -60,6 +63,7 @@ class FeedingController(QObject):
         self._id = uuid4()
         self._stage = "feed_turns"
         self._source_id = screenshot_id
+        self._expected_turns = expected_turns
         self.busy_changed.emit(True)
         self.status.emit("正在读取这张截图的问答…")
         self._history.load_turns(screenshot_id, str(self._id), for_feeding=True)
@@ -91,6 +95,7 @@ class FeedingController(QObject):
         self._processing_timer.stop()
         self._closed = True
         self._id = self._source_id = None
+        self._expected_turns = None
         self._stage = self._text = self._digest = ""
         self._generated_note = ""
 
@@ -103,6 +108,9 @@ class FeedingController(QObject):
         if not self._is_current(stage, request_id):
             return
         if stage == "feed_turns":
+            if self._expected_turns is not None and result != self._expected_turns:
+                self._finish("当前回答尚未完整保存或已变更，请重新打开回答后再投喂。")
+                return
             if not result:
                 self._finish("这张截图没有可投喂的问答。先完成一次提问再试。")
                 return
@@ -151,6 +159,7 @@ class FeedingController(QObject):
         self._generated_note = ""
         self._id = None
         self._source_id = None
+        self._expected_turns = None
         self._stage = self._text = self._digest = ""
         self.status.emit(message)
         if saved:

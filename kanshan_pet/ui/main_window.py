@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from .desktop_theme import UI_ASSETS, WIDGET_STYLE, PixelButton, style_native_caption
 from .first_time_guide import FirstTimeGuide
 from .idle_preference_picker import IdlePreferencePicker
+from .knowledge_growth import KnowledgeGrowth
 from .knowledge_notes_page import KnowledgeNotesPage
 from .outfit_picker import OutfitPicker
 from .screenshot_history_window import ScreenshotHistoryWindow
@@ -146,6 +147,11 @@ class MainWindow(QWidget):
         self._hero.addStretch(1)
         home.addWidget(self._hero_widget)
         home.addStretch(4)
+        self.growth = None
+        if feeding is not None:
+            self.growth = KnowledgeGrowth(self, action="查看笔记")
+            self.growth.recall_requested.connect(lambda: self.show_page(4))
+            home.addWidget(self.growth)
         self.conversation_status = QLabel(self)
         self.conversation_status.setWordWrap(True)
         self.conversation_status.setProperty("role", "muted")
@@ -177,6 +183,9 @@ class MainWindow(QWidget):
             notes = self._page("知识笔记")
             self.notes = KnowledgeNotesPage(history, feeding, self)
             notes.addWidget(self.notes, 1)
+            self.notes.notes_loaded.connect(self.growth.set_notes)
+            self.notes.notes_failed.connect(self.growth.show_error)
+            self.notes._reload()
         self._nav.button(0).setChecked(True)
 
         layout = QHBoxLayout(self)
@@ -294,6 +303,8 @@ class MainWindow(QWidget):
 
     def _set_guide_active(self, active: bool) -> None:
         self._guide_active = active
+        if self.growth is not None:
+            self.growth.setVisible(not active)
         self._reflow_home()
 
     def _show_guide_step(self, step: int) -> None:

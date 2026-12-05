@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .desktop_theme import BORDER, INK, PAPER, WHITE, WIDGET_STYLE
+from .feeding_drag import AnswerCookie
 from .follow_up_actions import FollowUpActions
 
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -114,6 +115,12 @@ class AnswerCard(QWidget):
         header.addStretch()
         header.addWidget(self.close_button)
         actions = QHBoxLayout()
+        self.feeding_cookie = AnswerCookie(self)
+        self.feeding_hint = QLabel("拖动饼干投喂看山", self)
+        self.feeding_cookie.hide()
+        self.feeding_hint.hide()
+        actions.addWidget(self.feeding_cookie)
+        actions.addWidget(self.feeding_hint)
         actions.addWidget(self.copy_feedback)
         actions.addStretch()
         actions.addWidget(self.copy_button)
@@ -131,6 +138,8 @@ class AnswerCard(QWidget):
     def show_answer(self, text: str, anchor_rect: QRect, available: QRect) -> None:
         self.view.set_answer_text(text)
         self.copy_feedback.clear()
+        self.feeding_cookie.setVisible(self.feeding_cookie.isEnabled())
+        self.feeding_hint.setVisible(self.feeding_cookie.isEnabled())
         self.reposition(anchor_rect, available)
         self.show()
 

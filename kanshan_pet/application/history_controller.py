@@ -164,6 +164,7 @@ class HistoryController(QObject):
     screenshot_deleted = Signal(object, bool)
     failed = Signal(str, str)
     shutdown_complete = Signal()
+    notes_invalidated = Signal()
 
     _save_requested = Signal(object)
     _list_requested = Signal(int, str, str)
@@ -245,8 +246,12 @@ class HistoryController(QObject):
     def list_notes(self, request_id: str) -> None:
         self._run("list_notes", request_id, lambda repo: repo.list_notes())
 
+    def search_notes(self, query: str, request_id: str) -> None:
+        self._run("search_notes", request_id, lambda repo: repo.search_notes(query))
+
     def delete_note(self, note_id: str) -> None:
         self._run("delete_note", note_id, lambda repo: repo.delete_note(note_id))
+        self.notes_invalidated.emit()
 
     def _run(
         self, name: str, request_id: str, operation: Callable[[HistoryRepository], object]

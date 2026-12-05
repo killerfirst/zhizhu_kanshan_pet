@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from pydantic import ValidationError
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -18,10 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from kanshan_pet.domain.intent_advice import Intent, compose_question_text, suggest_intents
+from kanshan_pet.domain.memory import with_memories
 from kanshan_pet.domain.question import QuestionContext, QuestionContextDraft
 
 from .bubble_geometry import bubble_rect_for_anchor
-from .desktop_theme import WIDGET_STYLE, PixelButton, style_native_caption
+from .desktop_theme import EDGE, PAPER, WIDGET_STYLE, PixelButton, style_native_caption
 
 
 class QuestionPanel(QDialog):
@@ -59,6 +63,7 @@ class QuestionPanel(QDialog):
         self.own_question_button = QPushButton("自己提问", self)
         self.material_label = QLabel("识别材料（可编辑）", self)
         self.editor = QPlainTextEdit(self)
+        self.editor.setMinimumHeight(115)
         self.material_label.setBuddy(self.editor)
         self.editor.setPlaceholderText("识别文本会显示在这里，也可以手动输入")
         self.supplement_label = QLabel("补充问题（可选）", self)
@@ -133,16 +138,51 @@ class QuestionPanel(QDialog):
         details.addWidget(self.extra_hints)
         details.addWidget(self.supplement_label)
         details.addWidget(self.supplement_editor)
-        details.addWidget(self.length_label)
+        self._memory_history = None
+        self._memory_request = ""
+        self._memory_matches = ()
+        self.memory_checks = []
+        self._memory_timer = QTimer(self)
+        self._memory_timer.setSingleShot(True)
+        self._memory_timer.setInterval(250)
+        self._memory_timer.timeout.connect(self._search_memory)
+        self.memory_box = QFrame(self)
+        self.memory_box.setStyleSheet(
+            f"QFrame {{ background: {PAPER}; border: 2px solid {EDGE}; }}QLabel {{ border: none; }}"
+        )
+        self._memory_layout = QVBoxLayout(self.memory_box)
+        self._memory_layout.setContentsMargins(10, 8, 10, 8)
+        self._memory_layout.setSpacing(5)
+        self.memory_heading = QLabel("这个好像和我们之前学过的知识有关！", self.memory_box)
+        self.memory_heading.setProperty("role", "heading")
+        self.memory_heading.setWordWrap(True)
+        memory_header = QHBoxLayout()
+        memory_header.addWidget(self.memory_heading, 1)
+        self.preview_button = QPushButton("查看外发文本", self.memory_box)
+        self.preview_button.clicked.connect(self._preview_request)
+        memory_header.addWidget(self.preview_button)
+        self._memory_layout.addLayout(memory_header)
+        self.memory_hint = QLabel("默认不引用；勾选的片段才会随本轮提问发送。", self.memory_box)
+        self.memory_hint.setWordWrap(True)
+        self.memory_hint.setProperty("role", "muted")
+        self._memory_layout.addWidget(self.memory_hint)
+        self._memory_rows = QVBoxLayout()
+        self._memory_layout.addLayout(self._memory_rows)
+        self.memory_box.hide()
+        # After OCR material, before intents: don't bury recommendations below
+        # the fold of the default-height review window.
+        details.insertWidget(2, self.memory_box)
 
         scroll = QScrollArea(self)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
+        self._scroll = scroll
         scroll.viewport().setAutoFillBackground(False)
         body.setAutoFillBackground(False)
         layout.addWidget(scroll, 1)
+        layout.addWidget(self.length_label)
         layout.addWidget(self.privacy_label)
         layout.addLayout(actions)
         layout.addLayout(wait_actions)
@@ -153,6 +193,8 @@ class QuestionPanel(QDialog):
         self.stop_wait_button.clicked.connect(self._stop_wait)
         self.editor.textChanged.connect(self._update_ask_enabled)
         self.supplement_editor.textChanged.connect(self._update_ask_enabled)
+        self.editor.textChanged.connect(self._schedule_memory_search)
+        self.supplement_editor.textChanged.connect(self._schedule_memory_search)
         self.more_button.clicked.connect(self._toggle_more)
         self.own_question_button.clicked.connect(lambda: self.supplement_editor.setFocus())
         self.close_button.clicked.connect(self.close)
@@ -201,6 +243,7 @@ class QuestionPanel(QDialog):
         self.editor.setPlainText(draft.text)
         self._show_advice(draft.text)
         self.set_asking(False)
+        self._schedule_memory_search()
         if draft.quality_warning == "low_confidence":
             self.status_label.setText("识别分数偏低，请检查文本或重新截图。")
         elif draft.quality_warning == "score_unavailable":
@@ -211,6 +254,7 @@ class QuestionPanel(QDialog):
             self.status_label.setText("没有识别到文字；可手动输入或重新截图")
         self._position_for_review()
         self.show()
+        self._scroll.verticalScrollBar().setValue(0)
         self.raise_()
         self.activateWindow()
 
@@ -288,6 +332,7 @@ class QuestionPanel(QDialog):
             self.own_question_button,
             *self.recommended_buttons,
             *self.remaining_buttons,
+            self.memory_box,
         ):
             widget.setEnabled(not asking)
         if not asking:
@@ -311,6 +356,7 @@ class QuestionPanel(QDialog):
     def mark_stopped(self) -> None:
         self._hide_wait_choices()
         self._source_task_id = None
+        self._clear_memory()
         self.set_asking(False)
         self.status_label.setText("已停止本次提问，可重新截图。")
 
@@ -338,6 +384,7 @@ class QuestionPanel(QDialog):
         if self._source_task_id is not None:
             task_id = self._source_task_id
             self._source_task_id = None
+            self._clear_memory()
             self.cancel_requested.emit(task_id)
 
     def reject(self) -> None:
@@ -345,20 +392,130 @@ class QuestionPanel(QDialog):
         super().reject()
 
     def _composed_text(self) -> str:
-        return compose_question_text(
+        original = compose_question_text(
             self.current_text, self._selected_intent, self.supplement_editor.toPlainText()
         )
+        return with_memories(
+            original,
+            tuple(
+                match
+                for match, check in zip(self._memory_matches, self.memory_checks, strict=True)
+                if check.isChecked()
+            ),
+        )
+
+    def bind_history(self, history) -> None:
+        self._memory_history = history
+        history.completed.connect(self._memory_loaded)
+        history.operation_failed.connect(self._memory_failed)
+        history.notes_invalidated.connect(self._schedule_memory_search)
+
+    def _clear_memory(self) -> None:
+        self._memory_timer.stop()
+        self._memory_request = ""
+        self.set_memory_matches(())
+
+    def _schedule_memory_search(self) -> None:
+        self._clear_memory()
+        if (
+            self._memory_history is not None
+            and self._source_task_id is not None
+            and not self._asking
+        ):
+            self._memory_timer.start()
+
+    def _search_memory(self) -> None:
+        if self._source_task_id is None or self._asking or not self.isVisible():
+            return
+        self._memory_request = uuid4().hex
+        self._memory_history.search_notes(
+            self.current_text + "\n" + self.supplement_editor.toPlainText(), self._memory_request
+        )
+
+    def _memory_loaded(self, operation, request_id, result) -> None:
+        if (
+            operation == "search_notes"
+            and request_id == self._memory_request
+            and self.isVisible()
+            and not self._asking
+        ):
+            self.set_memory_matches(result)
+
+    def _memory_failed(self, operation, request_id) -> None:
+        if operation == "search_notes" and request_id == self._memory_request:
+            self.set_memory_matches(())
+
+    def set_memory_matches(self, matches) -> None:
+        while self._memory_rows.count():
+            widget = self._memory_rows.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        self._memory_matches = tuple(matches)[:3]
+        self.memory_checks = []
+        for match in self._memory_matches:
+            row = QWidget(self.memory_box)
+            layout = QVBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            header = QHBoxLayout()
+            check = QCheckBox("引用", row)
+            check.setAccessibleName(f"引用 {match.note.title}")
+            title = QLabel(match.note.title, row)
+            title.setTextFormat(Qt.TextFormat.PlainText)
+            title.setWordWrap(True)
+            title.setProperty("role", "heading")
+            view = QPushButton("查看笔记", row)
+            view.clicked.connect(
+                lambda _=False, note=match.note: self._read_text(note.title, note.text)
+            )
+            header.addWidget(check)
+            header.addWidget(title, 1)
+            header.addWidget(view)
+            layout.addLayout(header)
+            excerpt = QLabel(match.excerpt, row)
+            excerpt.setTextFormat(Qt.TextFormat.PlainText)
+            excerpt.setWordWrap(True)
+            layout.addWidget(excerpt)
+            self._memory_rows.addWidget(row)
+            self.memory_checks.append(check)
+            check.toggled.connect(
+                lambda selected, checkbox=check: checkbox.setText("已引用" if selected else "引用")
+            )
+            check.toggled.connect(self._update_ask_enabled)
+        self.memory_box.setVisible(bool(self._memory_matches))
+        self.editor.setMaximumHeight(115 if self._memory_matches else 16777215)
+        if hasattr(self, "_source_task_id"):
+            self._update_ask_enabled()
+
+    def _read_text(self, title, text) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.setStyleSheet(WIDGET_STYLE)
+        dialog.resize(600, 420)
+        layout = QVBoxLayout(dialog)
+        reader = QPlainTextEdit(dialog)
+        reader.setReadOnly(True)
+        reader.setPlainText(text)
+        layout.addWidget(reader)
+        close = QPushButton("关闭", dialog)
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+    def _preview_request(self) -> None:
+        self._read_text("实际外发文本（仅预览）", self._composed_text())
 
     def _update_ask_enabled(self) -> None:
         text = self._composed_text()
         valid = bool(text) and len(text) <= 4000
         self.ask_button.setEnabled(self._source_task_id is not None and not self._asking and valid)
         self.length_label.setText(
-            f"当前文本 {len(text)} / 4000 字；请缩短识别材料或补充问题，或重新截图。"
+            f"当前文本 {len(text)} / 4000 字；请缩短材料、补充问题或取消引用。"
             if len(text) > 4000
+            else f"当前外发文本 {len(text)} / 4000 字"
+            if self._memory_matches
             else ""
         )
-        self.length_label.setVisible(len(text) > 4000)
+        self.length_label.setVisible(len(text) > 4000 or bool(self._memory_matches))
 
     def _submit_question(self) -> None:
         if self._source_task_id is None or self._asking:

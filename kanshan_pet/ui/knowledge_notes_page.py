@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -15,13 +15,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .knowledge_growth import KnowledgeGrowth
+
 
 class KnowledgeNotesPage(QWidget):
+    notes_loaded = Signal(object)
+    notes_failed = Signal()
+
     def __init__(self, history, feeding, parent=None) -> None:
         super().__init__(parent)
         self._history = history
         self._request_id = ""
         self._deleting = ""
+        self.growth = KnowledgeGrowth(self)
+        self.growth.recall_requested.connect(self.recall_note)
         self.notes = QListWidget(self)
         self.notes.setAccessibleName("知识笔记列表")
         self.notes.currentItemChanged.connect(self._show_note)
@@ -41,19 +48,21 @@ class KnowledgeNotesPage(QWidget):
         actions.addWidget(self.delete_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.growth)
         layout.addLayout(pane, 1)
         layout.addLayout(actions)
         history.completed.connect(self._loaded)
         history.operation_failed.connect(self._failed)
-        feeding.note_saved.connect(self._reload_if_visible)
+        feeding.note_saved.connect(self._reload)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._reload()
 
-    def _reload_if_visible(self) -> None:
-        if self.isVisible():
-            self._reload()
+    def recall_note(self) -> None:
+        if self.notes.count():
+            self.notes.setCurrentRow((self.notes.currentRow() + 1) % self.notes.count())
+            self.reader.setFocus()
 
     def _reload(self) -> None:
         self._request_id = uuid4().hex
@@ -62,13 +71,15 @@ class KnowledgeNotesPage(QWidget):
 
     def _loaded(self, operation: str, request_id: str, result: object) -> None:
         if operation == "list_notes" and request_id == self._request_id:
+            self.growth.set_notes(result)
+            self.notes_loaded.emit(result)
             current = self.notes.currentItem()
             selected = current.data(Qt.ItemDataRole.UserRole).id if current is not None else ""
             self.notes.clear()
             self._show_note(None)
             selected_row = 0
             for row, note in enumerate(result):
-                title = note.text.splitlines()[0].lstrip("# ").strip() or "知识笔记"
+                title = note.title
                 item = QListWidgetItem(
                     f"{title[:32]}\n{note.created_at.astimezone():%Y-%m-%d %H:%M}"
                 )
@@ -86,6 +97,8 @@ class KnowledgeNotesPage(QWidget):
     def _failed(self, operation: str, request_id: str) -> None:
         if operation == "list_notes" and request_id == self._request_id:
             self.status.setText("笔记读取失败，重新打开此页可重试。")
+            self.growth.show_error()
+            self.notes_failed.emit()
         elif operation == "delete_note" and request_id == self._deleting:
             self._deleting = ""
             self.delete_button.setEnabled(self.notes.currentItem() is not None)

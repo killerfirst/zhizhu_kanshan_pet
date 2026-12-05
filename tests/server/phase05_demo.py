@@ -16,6 +16,13 @@ class DemoProvider:
                 "条件概率知识笔记\n"
                 "条件事件的概率必须大于零。先确定已知事件，再计算它与目标事件同时发生的概率。"
             )
+        elif "贝叶斯" in question and "用户选择引用的历史笔记" in question:
+            text = (
+                "我们之前学过条件概率：P(A|B)=P(A∩B)/P(B)。"
+                "贝叶斯公式交换条件与目标事件，P(A|B)=P(B|A)P(A)/P(B)，其中 P(B)>0。"
+            )
+        elif "贝叶斯" in question:
+            text = "贝叶斯公式通过已知 P(B|A)、P(A) 和 P(B) 计算 P(A|B)。"
         elif answer_mode == "deep":
             text = (
                 "## 条件概率\n\n"

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 from .bubble_geometry import bubble_rect_for_anchor
 from .desktop_theme import BORDER, EDGE, WHITE, WIDGET_STYLE, pixel_outline
 from .dialogue_text import graphemes, paginate_text, typing_interval_ms, wrapped_lines
+from .feeding_drag import AnswerCookie
 from .follow_up_actions import FollowUpActions
 
 
@@ -37,7 +38,14 @@ class DialogueBubble(QWidget):
         self._close = QPushButton("关闭", self)
         self._close.clicked.connect(self.dismiss)
         self.follow_up_actions = FollowUpActions(self)
+        self.feeding_cookie = AnswerCookie(self)
+        self.feeding_hint = QLabel("拖给看山", self)
+        self.feeding_hint.setProperty("role", "muted")
+        self.feeding_cookie.hide()
+        self.feeding_hint.hide()
         buttons = QHBoxLayout()
+        buttons.addWidget(self.feeding_cookie)
+        buttons.addWidget(self.feeding_hint)
         buttons.addStretch()
         buttons.addWidget(self._next)
         buttons.addWidget(self._close)
@@ -95,6 +103,9 @@ class DialogueBubble(QWidget):
         self._hide_timer.stop()
         self._kind = kind
         self._task_id = task_id
+        feeding = kind == "answer" and self.feeding_cookie.isEnabled()
+        self.feeding_cookie.setVisible(feeding)
+        self.feeding_hint.setVisible(feeding)
         metrics = self._label.fontMetrics()
         show_actions = kind in {"answer", "status"} and (
             follow_up_available or follow_up_pending or bool(follow_up_message)
@@ -110,7 +121,8 @@ class DialogueBubble(QWidget):
         max_lines = max(len(wrapped_lines(page, metrics, self._body_width)) for page in self._pages)
         action_height = self.follow_up_actions.sizeHint().height() + 6 if show_actions else 0
         shell_height = min(
-            self._available.height(), 70 + action_height + max_lines * metrics.lineSpacing()
+            self._available.height(),
+            70 + action_height + max_lines * metrics.lineSpacing() + (4 if feeding else 0),
         )
         self.setFixedSize(min(self._available.width(), self._body_width + 30), shell_height)
         self._label.setFixedWidth(max(1, self.width() - 30))
@@ -163,6 +175,8 @@ class DialogueBubble(QWidget):
         self._hide_timer.stop()
         self._task_id = None
         self.follow_up_actions.hide()
+        self.feeding_cookie.hide()
+        self.feeding_hint.hide()
         self.hide()
 
     def dismiss_task(self, task_id: str) -> bool:

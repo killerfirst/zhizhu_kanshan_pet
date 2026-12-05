@@ -1,8 +1,20 @@
 """Task feedback across the real question controller and Qt pet window."""
 
-from kanshan_pet.application.ports import CaptureCancelled, CaptureCompleted, ImageFrame
+import pytest
+from kanshan_pet.application.ports import (
+    CaptureCancelled,
+    CaptureCompleted,
+    CaptureFailure,
+    ImageFrame,
+)
 from kanshan_pet.application.question_controller import QuestionController
-from kanshan_pet.domain.question import Answer, OCRResult, QuestionContext, QuestionContextDraft
+from kanshan_pet.domain.question import (
+    Answer,
+    KnowledgeError,
+    OCRResult,
+    QuestionContext,
+    QuestionContextDraft,
+)
 from kanshan_pet.domain.task import TaskState
 from kanshan_pet.infrastructure.first_time_store import FirstTimeStore
 from kanshan_pet.ui.pet_window import PetWindow
@@ -132,6 +144,201 @@ def test_full_task_stages_keep_knowledge_behind_confirmation(qt_app):
         assert pet._player.active_name == "answering"
         assert pet._bubble.message_kind == "answer"
         assert pet._bubble._pages == ("synthetic answer",)
+    finally:
+        pet.close()
+
+
+@pytest.mark.parametrize(
+    ("entry", "window_state"),
+    [
+        ("menu", "background"),
+        ("hotkey", "background"),
+        ("main", "foreground"),
+        ("direct", "foreground"),
+        ("hotkey", "hidden"),
+        ("hotkey", "minimized"),
+        ("guide", "foreground"),
+    ],
+)
+@pytest.mark.parametrize("outcome", ["escape", "selection"])
+def test_capture_restores_main_window_state(qt_app, entry, window_state, outcome):
+    from kanshan_pet.capture.capture_service import CaptureService
+    from kanshan_pet.ui.capture_overlay import CaptureOverlay
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    from tests.test_capture_service import FakeScreen
+
+    capture = CaptureService(screen_provider=FakeScreen)
+    ocr, knowledge = OCR(), Knowledge()
+    question = QuestionController(capture, ocr, knowledge_client=knowledge)
+    pet = PetWindow(AppAdapter(question))
+    foreground = QWidget()
+    try:
+        pet.show()
+        pet.open_main_window()
+        main = pet._main_window
+        page = 0 if entry in {"main", "guide"} else 2
+        main.show_page(page)
+        if window_state == "background":
+            foreground.show()
+            foreground.activateWindow()
+        elif window_state == "hidden":
+            main.close()
+        elif window_state == "minimized":
+            main.showMinimized()
+        if entry == "guide":
+            pet.open_first_time_guide()
+        qt_app.processEvents()
+        if window_state == "background":
+            assert main.isVisible() and not main.isActiveWindow()
+
+        if entry == "menu":
+            pet._on_menu_action("截图识别")
+        elif entry in {"main", "guide"}:
+            main.capture_button.click()
+        elif entry == "direct":
+            question.begin_capture()
+        else:
+            # The global hotkey uses this callback directly.
+            pet.begin_desktop_capture()
+        qt_app.processEvents()
+        overlay = capture._active._overlay
+        assert isinstance(overlay, CaptureOverlay) and overlay.isVisible()
+        assert not main.isVisible() or main.isMinimized()
+        if outcome == "escape":
+            QTest.keyClick(overlay, Qt.Key.Key_Escape)
+        else:
+            QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+            QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(40, 30))
+        qt_app.processEvents()
+
+        def assert_main_state():
+            assert main.isVisible() == (window_state != "hidden")
+            assert main.isMinimized() == (window_state == "minimized")
+            assert main._pages.currentIndex() == page
+            if entry == "guide":
+                assert pet._first_time_guide.isVisible() and pet._first_time_guide.step == 0
+
+        assert capture._active is None
+        assert_main_state()
+        if outcome == "escape":
+            assert question.state is TaskState.CANCELLED
+            assert not ocr.requests and not knowledge.requests
+        else:
+            assert question.state is TaskState.OCR_PENDING and len(ocr.requests) == 1
+            task_id = question.task_id
+            ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="合成问题"))
+            assert_main_state()
+            assert question.state is TaskState.REVIEW_REQUIRED
+            pet._question_panel.ask_button.click()
+            assert_main_state()
+            assert question.state is TaskState.ASK_PENDING and len(knowledge.requests) == 1
+            knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="合成回答"))
+            assert question.state is TaskState.ANSWER_READY
+            assert_main_state()
+    finally:
+        pet.close()
+        foreground.close()
+        capture.shutdown()
+
+
+def test_capture_failure_and_retake_restore_main_then_explicit_close_stays_closed(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        pet.open_main_window()
+        main = pet._main_window
+        main.capture_button.click()
+        assert not main.isVisible()
+        capture.handles[-1].completed.emit(CaptureFailure("synthetic capture failure"))
+        assert question.state is TaskState.FAILED and main.isVisible()
+
+        main.capture_button.click()
+        complete_capture(capture)
+        assert main.isVisible()
+        task_id = question.task_id
+        ocr.failed.emit(str(task_id), RuntimeError("synthetic OCR error"))
+        assert question.state is TaskState.FAILED and main.isVisible()
+
+        main.capture_button.click()
+        complete_capture(capture)
+        task_id = question.task_id
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="合成问题"))
+        pet._question_panel.retry_button.click()
+        assert question.state is TaskState.CAPTURING and not main.isVisible()
+        capture.handles[-1].completed.emit(CaptureCancelled())
+        assert question.state is TaskState.CANCELLED and main.isVisible()
+
+        main.capture_button.click()
+        complete_capture(capture)
+        task_id = question.task_id
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="合成问题"))
+        pet._question_panel.close()
+        assert question.state is TaskState.CANCELLED and main.isVisible()
+
+        main.capture_button.click()
+        complete_capture(capture)
+        task_id = question.task_id
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="合成问题"))
+        pet._question_panel.ask_button.click()
+        assert main.isVisible()
+        main.close()
+        knowledge.answer_ready.emit(str(task_id), Answer(task_id=task_id, text="合成回答"))
+        assert not main.isVisible() and question.state is TaskState.ANSWER_READY
+    finally:
+        pet.close()
+
+
+@pytest.mark.parametrize("outcome", ["selection", "escape", "failure"])
+def test_open_main_during_selection_defers_until_capture_ends(qt_app, outcome):
+    pet, question, capture, _, _ = setup_pet(qt_app)
+    try:
+        pet.begin_desktop_capture()
+        pet._on_menu_action("打开主窗口")
+        main = pet._main_window
+        assert question.state is TaskState.CAPTURING and not main.isVisible()
+        if outcome == "selection":
+            complete_capture(capture)
+            assert question.state is TaskState.OCR_PENDING
+        elif outcome == "escape":
+            capture.handles[-1].completed.emit(CaptureCancelled())
+            assert question.state is TaskState.CANCELLED
+        else:
+            capture.handles[-1].completed.emit(CaptureFailure("synthetic error"))
+            assert question.state is TaskState.FAILED
+        assert main.isVisible()
+    finally:
+        pet.close()
+
+
+def test_main_stays_visible_on_question_failure_retry_and_follow_up(qt_app):
+    pet, question, capture, ocr, knowledge = setup_pet(qt_app)
+    try:
+        pet.open_main_window()
+        main = pet._main_window
+        main.capture_button.click()
+        complete_capture(capture)
+        task_id = question.task_id
+        ocr.result_ready.emit(str(task_id), OCRResult(task_id=task_id, text="合成问题"))
+        panel = pet._question_panel
+        panel.ask_button.click()
+        assert question.state is TaskState.ASK_PENDING and main.isVisible()
+        _, request_id = knowledge.requests[-1]
+        knowledge.failed.emit(str(request_id), KnowledgeError("provider_failed", "测试错误"))
+        assert question.state is TaskState.FAILED and main.isVisible()
+        assert panel.isVisible() and panel.ask_button.isEnabled()
+        panel.ask_button.click()
+        _, request_id = knowledge.requests[-1]
+        knowledge.answer_ready.emit(str(request_id), Answer(task_id=request_id, text="合成回答"))
+        assert question.state is TaskState.ANSWER_READY and main.isVisible()
+        pet._bubble.follow_up_actions.preset_buttons[0].click()
+        assert question.follow_up_pending and main.isVisible()
+        _, request_id = knowledge.requests[-1]
+        knowledge.answer_ready.emit(str(request_id), Answer(task_id=request_id, text="追问回答"))
+        assert question.state is TaskState.ANSWER_READY and main.isVisible()
+        pet._bubble.follow_up_actions.preset_buttons[0].click()
+        pet._bubble.follow_up_actions.cancel_button.click()
+        assert question.state is TaskState.ANSWER_READY and main.isVisible()
     finally:
         pet.close()
 

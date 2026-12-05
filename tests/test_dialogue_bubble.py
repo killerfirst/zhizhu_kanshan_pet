@@ -61,7 +61,7 @@ def test_comic_window_sizes_from_full_text_and_stays_stable_while_typing(qt_app)
         assert long_size.width() >= short_size.width()
         assert long_size.height() >= short_size.height()
         assert long_size != short_size
-        tick = QSignalSpy(bubble.findChildren(QTimer)[0].timeout)
+        tick = QSignalSpy(bubble._typing_timer.timeout)
         assert tick.wait(1000)
         assert bubble.size() == long_size
     finally:
@@ -152,7 +152,7 @@ def test_local_single_page_auto_hides_after_typing(qt_app):
     bubble = make_bubble(qt_app)
     try:
         bubble.show_message("你好")
-        hide_timer = next(timer for timer in bubble.findChildren(QTimer) if timer.isSingleShot())
+        hide_timer = bubble._hide_timer
         finished = QSignalSpy(hide_timer.timeout)
         assert finished.wait(4000)
         qt_app.processEvents()

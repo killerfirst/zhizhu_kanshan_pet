@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from kanshan_pet.domain.animation_state import animation_for_task
+from kanshan_pet.domain.history import ScreenshotId
 from kanshan_pet.domain.outfit import resolve_animation
 from kanshan_pet.domain.question import Answer, KnowledgeError
 from kanshan_pet.domain.shuffle_bag import ShuffleBag
@@ -39,7 +40,7 @@ from .desktop_theme import desktop_icon
 from .dialogue_bubble import DialogueBubble
 from .dialogue_lines import DialogueLineSelector, choose_feedback_line
 from .edge_snap import snap_to_outer_edge
-from .feeding_drag import FEED_MIME, FeedingThumbnail
+from .feeding_drag import FEED_MIME, AnswerCookie, FeedingThumbnail
 from .first_time_guide import FirstTimeGuide
 from .follow_up_dialog import FollowUpDialog
 from .main_window import MainWindow
@@ -133,10 +134,9 @@ class PetWindow(QWidget):
         self._main_window: MainWindow | None = None
         self._hotkey: WindowsCaptureHotkey | None = None
         self._tray: QSystemTrayIcon | None = None
-        self._restore_main_after_cancel = False
+        self._restore_main_after_capture = False
         self._first_time_store: FirstTimeStore | None = None
         self._first_time_guide: FirstTimeGuide | None = None
-        self._resume_guide_after_capture = False
         self._first_time_offered = False
         self._first_time_completion_attempted = False
         self._menu.action_triggered.connect(self._on_menu_action)
@@ -168,7 +168,10 @@ class PetWindow(QWidget):
             history_controller = getattr(app_controller, "history_controller", None)
             if history_controller is not None:
                 history_controller.failed.connect(self._show_history_error)
+                if hasattr(history_controller, "search_notes"):
+                    self._question_panel.bind_history(history_controller)
         self._bubble = DialogueBubble(self)
+        self._connect_answer_cookie(self._bubble.feeding_cookie)
         self._bubble.follow_up_actions.requested.connect(self._open_follow_up)
         self._bubble.follow_up_actions.cancel_requested.connect(self._cancel_follow_up)
         self._answer_card: AnswerCard | None = None
@@ -374,14 +377,13 @@ class PetWindow(QWidget):
         if self._closed:
             return
         if state_value == "capturing":
-            self._suspend_guide_for_capture()
-        elif self._resume_guide_after_capture:
-            self._resume_guide_after_capture = False
-            if self._first_time_guide is not None and self._first_time_guide.active:
-                # CaptureService has left selection. Restore the lesson now,
-                # without waiting for OCR, the review, or the knowledge reply.
-                self.open_main_window(activate=False)
-                self._restore_main_after_cancel = False
+            self._thumbnail_drag = False
+            self._suspend_main_for_capture()
+        elif self._restore_main_after_capture:
+            # Selection has ended. Restore once, regardless of the outcome;
+            # OCR, review, and answers must not own main-window visibility.
+            self._restore_main_after_capture = False
+            self.open_main_window(activate=state_value == "cancelled")
         if state_value in {"capturing", "cancelled", "failed"}:
             self._clear_current_answer()
         if state_value not in {"answer_ready", "failed"}:
@@ -395,7 +397,6 @@ class PetWindow(QWidget):
                 self._question_panel.hide()
             self._bubble.dismiss()
         elif state_value == "ocr_pending":
-            self._restore_main_after_cancel = False
             self.show_message("正在本地识别…", kind="status", task_id=task_id)
         elif state_value == "review_required":
             self.show_message("请检查识别内容，再确认提问。", kind="status", task_id=task_id)
@@ -413,9 +414,6 @@ class PetWindow(QWidget):
                 )
         elif state_value in {"answer_ready", "cancelled", "failed"}:
             self._bubble.dismiss_task(task_id)
-            if state_value == "cancelled" and self._restore_main_after_cancel:
-                self.open_main_window()
-            self._restore_main_after_cancel = False
         self._update_follow_up_button()
         self._refresh_follow_up_dialog()
         if not self._closed and controller is not None:
@@ -500,6 +498,7 @@ class PetWindow(QWidget):
         controller = getattr(self._app_controller, "question_controller", None)
         can_follow_up = getattr(controller, "can_follow_up", False)
         hint = self._follow_up_hint()
+        self._configure_answer_cookie(self._bubble.feeding_cookie, answer)
         if (
             choose_answer_surface(
                 answer.text,
@@ -518,6 +517,8 @@ class PetWindow(QWidget):
             if self._answer_card is None:
                 self._answer_card = AnswerCard(self)
                 self._answer_card.follow_up_actions.requested.connect(self._open_follow_up)
+                self._connect_answer_cookie(self._answer_card.feeding_cookie)
+            self._configure_answer_cookie(self._answer_card.feeding_cookie, answer)
             self._answer_card.follow_up_actions.configure(can_follow_up, message=hint)
             self._answer_card.show_answer(answer.text, self.geometry(), available)
 
@@ -544,10 +545,28 @@ class PetWindow(QWidget):
 
     def _clear_current_answer(self) -> None:
         self._current_answer = None
+        self._bubble.feeding_cookie.set_source(None)
         if self._main_window is not None:
             self._main_window.answer_button.setEnabled(False)
         if self._answer_card is not None:
+            self._answer_card.feeding_cookie.set_source(None)
             self._answer_card.hide_card()
+
+    def _connect_answer_cookie(self, cookie: AnswerCookie) -> None:
+        if self._feeding is not None:
+            cookie.drag_started.connect(self._start_feeding_drag)
+            cookie.drag_finished.connect(self._finish_feeding_drag)
+
+    def _configure_answer_cookie(self, cookie: AnswerCookie, answer: Answer) -> None:
+        controller = getattr(self._app_controller, "question_controller", None)
+        if (
+            self._feeding is not None
+            and controller is not None
+            and controller.state is TaskState.ANSWER_READY
+        ):
+            cookie.set_source(ScreenshotId(answer.task_id.hex), controller.conversation_turns)
+        else:
+            cookie.set_source(None)
 
     def _open_follow_up(self, preset: str = "") -> None:
         controller = getattr(self._app_controller, "question_controller", None)
@@ -684,7 +703,8 @@ class PetWindow(QWidget):
             return
         self._thumbnail_drag = True
         self._feeding_animation = "feeding_wait"
-        self._bubble.dismiss()
+        if not isinstance(self.sender(), AnswerCookie):
+            self._bubble.dismiss()
         self._set_feeding_mask()
         self._play_state("feeding_wait")
 
@@ -695,16 +715,47 @@ class PetWindow(QWidget):
     def _finish_feeding_drag(self, dropped: bool) -> None:
         self._thumbnail_drag = False
         self._on_animation_frame()
+        if dropped and isinstance(self.sender(), AnswerCookie):
+            if self._bubble.message_kind == "answer":
+                self._bubble.dismiss()
+            if self._answer_card is not None:
+                self._answer_card.hide_card()
         if not dropped and self._feeding_animation == "feeding_wait":
             self._feeding_animation = ""
             self._restore_task_animation()
 
     def _can_feed_drop(self, event) -> bool:
+        if self._closed or not self._thumbnail_drag or self._feeding is None or self._feeding.busy:
+            return False
         source = event.source()
+        if isinstance(source, AnswerCookie):
+            controller = self._app_controller.question_controller
+            snapshot = source.drag_snapshot
+            valid_source = (
+                (
+                    source is self._bubble.feeding_cookie
+                    or (
+                        self._answer_card is not None and source is self._answer_card.feeding_cookie
+                    )
+                )
+                and snapshot is not None
+                and controller.state is TaskState.ANSWER_READY
+                and (
+                    controller.task_id is not None
+                    and snapshot
+                    == (ScreenshotId(controller.task_id.hex), controller.conversation_turns)
+                    and source.screenshot_id == snapshot[0]
+                )
+            )
+        else:
+            valid_source = (
+                isinstance(source, FeedingThumbnail)
+                and self._main_window is not None
+                and self._main_window.history is not None
+                and self._main_window.history.isAncestorOf(source)
+            )
         return (
-            self._thumbnail_drag
-            and isinstance(source, FeedingThumbnail)
-            and self._main_window.history.isAncestorOf(source)
+            valid_source
             and bytes(event.mimeData().data(FEED_MIME))
             == source.screenshot_id.value.encode("utf-8")
             and self.mask().contains(event.position().toPoint())
@@ -729,7 +780,13 @@ class PetWindow(QWidget):
     def dropEvent(self, event) -> None:
         if not self._can_feed_drop(event):
             return
-        if self._feeding.begin(event.source().screenshot_id):
+        source = event.source()
+        if isinstance(source, AnswerCookie):
+            screenshot_id, turns = source.drag_snapshot
+            accepted = self._feeding.begin(screenshot_id, expected_turns=turns)
+        else:
+            accepted = self._feeding.begin(source.screenshot_id)
+        if accepted:
             event.acceptProposedAction()
 
     def _feed_status(self, message: str) -> None:
@@ -924,8 +981,7 @@ class PetWindow(QWidget):
         """Start or resume the walkthrough, even while a question is pending."""
         if self._closed:
             return
-        capturing = self._capture_in_progress()
-        self.open_main_window(show=not capturing)
+        self.open_main_window()
         window = self._main_window
         if self._first_time_guide is None:
             guide = window.create_guide()
@@ -933,19 +989,18 @@ class PetWindow(QWidget):
             guide.dismiss_requested.connect(self._complete_first_time_guide)
             self._first_time_guide = guide
         self._first_time_guide.start()
-        if capturing:
-            self._resume_guide_after_capture = True
-            window.close()
 
     def _capture_in_progress(self) -> bool:
         controller = getattr(self._app_controller, "question_controller", None)
         return controller is not None and controller.state == TaskState.CAPTURING
 
-    def _suspend_guide_for_capture(self) -> None:
-        guide = self._first_time_guide
-        if guide is not None and guide.active and guide.isVisible():
-            self._resume_guide_after_capture = True
-            self._main_window.close()
+    def _suspend_main_for_capture(self) -> None:
+        # The state transition occurs before CaptureService grabs the screen.
+        # Only hide a visible, non-minimized window; leave other states alone.
+        window = self._main_window
+        if window is not None and window.isVisible() and not window.isMinimized():
+            self._restore_main_after_capture = True
+            window.close()
 
     def _complete_first_time_guide(self) -> None:
         if self._closed:
@@ -953,7 +1008,6 @@ class PetWindow(QWidget):
         if self._first_time_guide is None or not self._first_time_guide.active:
             return
         self._first_time_guide.finish()
-        self._resume_guide_after_capture = False
         if self._first_time_completion_attempted:
             return
         self._first_time_completion_attempted = True
@@ -1012,7 +1066,12 @@ class PetWindow(QWidget):
             window.resize(window.size().boundedTo(frame_budget.size()))
             window.move(frame_budget.center() - window.rect().center())
             self._update_follow_up_button()
-        if not show or (self._resume_guide_after_capture and self._capture_in_progress()):
+        if not show:
+            return
+        if self._capture_in_progress():
+            # An explicit request from the tray/menu/guide during selection is
+            # honored after capture rather than covering the selection overlay.
+            self._restore_main_after_capture = True
             return
         window = self._main_window
         without_activation = Qt.WidgetAttribute.WA_ShowWithoutActivating
@@ -1048,11 +1107,7 @@ class PetWindow(QWidget):
         self._end_celebration()
         self._menu.hide()
         self._bubble.dismiss()
-        if self._main_window is not None:
-            self._restore_main_after_cancel = return_to_main or self._main_window.isActiveWindow()
-            if self._first_time_guide is not None and self._first_time_guide.isVisible():
-                self._resume_guide_after_capture = True
-            self._main_window.close()
+        self._restore_main_after_capture = return_to_main
         self._app_controller.begin_capture()
 
     def _is_current_task(self, task_id: str) -> bool:

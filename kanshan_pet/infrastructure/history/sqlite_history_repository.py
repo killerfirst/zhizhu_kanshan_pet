@@ -18,10 +18,12 @@ from PySide6.QtGui import QImage
 from kanshan_pet.domain.conversation import note_source_digest, note_text
 from kanshan_pet.domain.history import (
     KnowledgeNote,
+    NoteMatch,
     QuestionTurn,
     ScreenshotHistoryItem,
     ScreenshotId,
 )
+from kanshan_pet.domain.memory import matching_excerpt, recall_terms
 
 logger = logging.getLogger(__name__)
 RETENTION = timedelta(days=90)
@@ -44,6 +46,7 @@ class SqliteHistoryRepository:
         self._screenshots_dir = self._data_dir / "screenshots"
         self._screenshots_dir.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(self._data_dir / "history.sqlite3")
+        self._note_index_dirty = True
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._migrate()
@@ -315,6 +318,44 @@ class SqliteHistoryRepository:
                 "INSERT INTO notes VALUES (?, ?, ?, ?)",
                 (note_id, self._now().isoformat(), text, source_digest),
             )
+        self._note_index_dirty = True
+
+    def search_notes(self, query: str) -> tuple[NoteMatch, ...]:
+        self._check_thread()
+        terms = recall_terms(query)
+        if not terms:
+            return ()
+        # The connection-local index is rebuilt lazily from real notes. Old
+        # databases need no migration and a recall failure cannot prevent Q&A.
+        if self._note_index_dirty:
+            with self._connection:
+                self._connection.execute(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS temp.note_search "
+                    "USING fts5(note_id UNINDEXED, body)"
+                )
+                self._connection.execute("DELETE FROM temp.note_search")
+                self._connection.executemany(
+                    "INSERT INTO temp.note_search VALUES (?, ?)",
+                    (
+                        (note_id, _search_tokens(text))
+                        for note_id, text in self._connection.execute("SELECT id, text FROM notes")
+                    ),
+                )
+            self._note_index_dirty = False
+        expression = " OR ".join(f'"{_search_tokens(term)}"' for term in terms)
+        rows = self._connection.execute(
+            "SELECT notes.id, created_at, text FROM temp.note_search "
+            "JOIN notes ON notes.id = note_search.note_id "
+            "WHERE note_search MATCH ? ORDER BY bm25(note_search), created_at DESC LIMIT 3",
+            (expression,),
+        )
+        return tuple(
+            NoteMatch(
+                KnowledgeNote(note_id, datetime.fromisoformat(created_at), text),
+                matching_excerpt(text, terms),
+            )
+            for note_id, created_at, text in rows
+        )
 
     def list_notes(self) -> tuple[KnowledgeNote, ...]:
         self._check_thread()
@@ -329,6 +370,7 @@ class SqliteHistoryRepository:
         self._check_thread()
         with self._connection:
             cursor = self._connection.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        self._note_index_dirty = True
         return cursor.rowcount == 1
 
     def load_original(self, screenshot_id: ScreenshotId) -> QImage | None:
