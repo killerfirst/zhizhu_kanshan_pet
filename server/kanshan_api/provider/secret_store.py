@@ -12,10 +12,24 @@ class SecretConfigurationError(ValueError):
     """A sanitized error describing an invalid local secret configuration."""
 
 
+def _default_secret_file(package_dir: Path | None = None) -> Path:
+    """Prefer .secrets/ inside the deployed package directory.
+
+    A flat deployment keeps the package itself as the project directory, while
+    the source layout places .secrets/ one level above the package. Both are
+    supported; the legacy location remains the fallback when neither exists.
+    """
+    package_dir = package_dir or Path(__file__).resolve().parents[1]
+    for directory in (package_dir, package_dir.parent):
+        candidate = directory / ".secrets" / "zhihu-agent-secrets.json"
+        if candidate.is_file():
+            return candidate
+    return package_dir.parent / ".secrets" / "zhihu-agent-secrets.json"
+
+
 class SecretStore:
     def __init__(self, path: Path | None = None) -> None:
-        server_root = Path(__file__).resolve().parents[2]
-        self._path = path or server_root / ".secrets" / "zhihu-agent-secrets.json"
+        self._path = path or _default_secret_file()
 
     def load(self) -> tuple[str, ...]:
         try:

@@ -94,4 +94,6 @@
 
 项目稳定规则见仓库根目录 `AGENTS.md`。`ARCHITECTURE.md` 已通过 Phase 00 审查；其中标明的未决事项仍需验证或另行批准。
 
+比赛官网与发行准备的操作说明见 [website/README.md](../website/README.md)，包含本地预览、GitHub Pages、素材权限与 Releases 发布门槛。
+
 本轮任务文档分别位于 `.scratch/pet/edge_dialogue/`、`.scratch/ocr/` 和 `.scratch/ocr-confidence-feedback/`；这些目录当前由 `.gitignore` 忽略，若需纳入 Git，须另行确定归档路径或显式跟踪。OCR 质量反馈的自动化实现和 Windows 实机验收已完成；阈值本地配置化作为后续独立扩展登记在 ROADMAP。

@@ -19,7 +19,7 @@
 ## 已确认的服务端运行配置
 
 - Uvicorn 作为服务端专属 ASGI 运行器，已批准并加入 `server/pyproject.toml`；当前锁定版本见 `uv.lock`。未启用可选 `standard` extra；运行器不进入桌面客户端依赖。
-- 桌面端知识服务地址可由 `KNOWLEDGE_API_BASE_URL` 配置，默认 `http://127.0.0.1:8000`；远程部署应配置 HTTPS 服务 URL。知乎 Access Secret 仅在服务端配置。
+- 桌面端知识服务地址可由 `KNOWLEDGE_API_BASE_URL` 覆盖；源码及便携版读取各自的 `knowledge_service.json`，缺少配置时回退 `http://127.0.0.1:8000`。远程部署应优先配置 HTTPS；比赛联调可在 JSON 显式开启 `allow_insecure_http`。知乎 Access Secret 仅在服务端配置。
 - 服务端最多 5 个 Access Secret 放在 Git 忽略的 `server/.secrets/zhihu-agent-secrets.json`；按顺序加载，只有 401/403 时回退。超过 30 秒仍等待时桌宠提示用户继续或停止，总请求硬上限 305 秒。目录和设置说明见 `server/README.md`。
 
 ## 尚未确定

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fbf1df">
+  <meta name="description" content="看山桌宠 · 知芽：陪伴你的 Windows AI 知识伙伴。截图即问、知识投喂、像素书架，让每一次好奇，都成为成长的种子。">
+  <title>看山桌宠 · 知芽 — 让每一次好奇，都成为成长的种子</title>
+  <link rel="icon" href="./assets/pets/pixel.png">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./repository-context.js" defer></script>
+  <script src="./site-config.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳过导航</a>
+  <header class="topbar">
+    <div class="shell nav-inner">
+      <a class="brand" href="#top" aria-label="看山桌宠 · 知芽首页"><img src="./assets/pets/pixel.png" alt="" width="320" height="320"><span>看山桌宠 · 知芽<small lang="en">KANSHAN DESKTOP PET · ZHIYA</small></span></a>
+      <nav aria-label="主导航"><a href="#features">认识看山</a><a href="#growth">知识成长</a><a href="#outfits">看山衣柜</a><a href="#download">使用指南</a></nav>
+      <a class="nav-download" href="#download">Windows 版 <span aria-hidden="true">↓</span></a>
+    </div>
+  </header>
+  <main id="main">
+    <section id="top" class="hero shell">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="pixel-spark" aria-hidden="true"></span> 知乎黑客松 S3 · 湾区共创季</p>
+        <h1>让陪伴有温度，<br>让知识被<span class="highlight">喂养。</span></h1>
+        <p class="hero-intro">认识「知芽」，你桌面上的好奇心伙伴。遇到不懂的内容，截图问看山；学到了新知识，就喂给它，一起把书架填满。让每一次好奇，都成为成长的种子。</p>
+        <div class="hero-actions"><a class="pixel-button primary" href="#download" data-download-cta><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 3h7v7H2zm9 0h7v7h-7zM2 12h7v6H2zm9 0h7v6h-7z" fill="currentColor"/></svg><span data-cta-label>Windows 客户端下载</span><span class="arrow" aria-hidden="true">↓</span></a><a class="text-link" href="#growth">体验知识成长 <span aria-hidden="true">↗</span></a></div>
+        <p class="availability"><span class="status-dot"></span><span data-release-status>客户端准备中 · 暂未提供正式下载</span></p>
+      </div>
+      <div class="hero-visual">
+        <div class="room pixel-frame">
+          <div class="window-bar"><span><i></i> 看山的小书房</span><span aria-hidden="true">—　□　×</span></div>
+          <div class="room-scene" id="room-scene">
+            <div class="room-window" aria-hidden="true"><div class="sun"></div><div class="mountains back"></div><div class="mountains front"></div><div class="window-divider"></div></div>
+            <div class="wall-shelf" aria-hidden="true"><div class="tiny-books"><i></i><i></i><i></i><i></i><i></i></div><div class="shelf-plant"><i></i><b></b></div></div>
+            <div class="room-light" aria-hidden="true"></div>
+            <button class="hero-pet" id="hero-pet-button" type="button" aria-label="点击看山互动"><img id="hero-pet" src="./assets/pets/pixel.png" alt="像素看山" width="320" height="320" fetchpriority="high"></button>
+            <div class="desk" aria-hidden="true"><span></span><i></i></div>
+          </div>
+          <div class="dialogue-lane">
+            <div class="pet-dialogue" id="hero-dialogue" aria-live="polite">今天也一起学点新东西吧！</div>
+            <span class="room-caption">点击看山，打个招呼</span>
+          </div>
+          <div class="room-controls"><div><span class="status-dot"></span> <span id="pet-mood">看山正在陪伴你</span></div><button class="motion-toggle" id="motion-toggle" type="button" aria-pressed="false">暂停动画</button></div>
+        </div>
+        <div class="hero-note"><span aria-hidden="true">✦</span> 一个有记忆的桌面伙伴，不止是一个聊天窗口。</div>
+      </div>
+    </section>
+    <div class="feature-band"><div class="shell band-inner"><span><i class="band-icon capture-icon" aria-hidden="true"></i> 主动截图 · 本地识别</span><span><i class="band-icon book-icon" aria-hidden="true"></i> 每次学习 · 一本新书</span><span><i class="band-icon heart-icon" aria-hidden="true">♥</i> 日常陪伴 · 个性装扮</span></div></div>
+
+    <section class="shell section" id="features">
+      <div class="section-heading"><p class="chapter">CHAPTER 01 / 日常相伴</p><h2>一个小伙伴，<br class="mobile-only">把好奇变成习惯。</h2><p>从屏幕上的疑问，到桌面上的陪伴。看山让求知少一点切换，多一点乐趣。</p></div>
+      <article class="feature-row">
+        <div class="feature-copy"><span class="feature-number">01</span><h3>随时在桌面，<br>也随时可以打扰。</h3><p>常驻、点击互动、自由拖拽与边缘吸附，丰富的待机动作让看山在学习和工作间隙陪着你。</p><div class="shortcut"><kbd>Alt</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>G</kbd><small>一键开始截图</small></div></div>
+        <figure class="screen-frame"><img src="./assets/screens/overview.webp" width="977" height="607" alt="看山桌宠主菜单与桌面角色的产品实录" loading="lazy"><figcaption>产品界面实录 · 截图问答主入口</figcaption></figure>
+      </article>
+      <article class="feature-row reverse">
+        <div class="feature-copy"><span class="feature-number">02</span><h3>看不懂？<br>框一下，问看山。</h3><p>主动框选屏幕，本地 OCR 识别文字；检查内容后选择简单解释或深入解释，由知乎直答 Agent 提供知识回答。</p><p class="feature-note">截图原图保留在本机，仅在你确认后发送必要的文本。</p></div>
+        <figure class="screen-frame tall-screen"><img src="./assets/screens/question.png" width="788" height="813" alt="当前客户端识别文本审阅与解释选项，使用合成示例" loading="lazy"><figcaption>客户端界面 · 合成问题演示</figcaption></figure>
+      </article>
+      <article class="feature-row">
+        <div class="feature-copy"><span class="feature-number">03</span><h3>不是只给答案，<br>而是一起学懂。</h3><p>短回答气泡、长回答卡片，再到连续追问。看不懂就继续问，想深入就展开解释，或让看山举个例子。</p><div class="mini-labels"><span>看不懂</span><span>深入解释</span><span>举个例子</span></div></div>
+        <figure class="screen-frame tall-screen"><img src="./assets/screens/answer.png" width="750" height="700" alt="看山回答卡中的条件概率合成解释与投喂入口" loading="lazy"><figcaption>客户端界面 · 合成回答演示</figcaption></figure>
+      </article>
+    </section>
+
+    <section class="growth-section" id="growth">
+      <div class="shell section">
+        <div class="section-heading split-heading"><div><p class="chapter">CHAPTER 02 / 知识成长</p><h2>每一份理解，<br>都值得放进书架。</h2></div><p>不是一次性消耗答案，而是一起认识、理解、积累，再把过去学过的知识带回下一次探索。</p></div>
+        <div class="growth-demo pixel-frame">
+          <div class="window-bar growth-bar"><span><i></i> 看山的学习日记</span><span>网页互动演示</span></div>
+          <div class="growth-body">
+            <div class="stage-list" role="group" aria-label="知识成长阶段">
+              <button class="stage-button active" data-stage="0" aria-pressed="true"><span>01</span>截图探索<i aria-hidden="true">→</i></button>
+              <button class="stage-button" data-stage="1" aria-pressed="false"><span>02</span>知识理解<i aria-hidden="true">→</i></button>
+              <button class="stage-button" data-stage="2" aria-pressed="false"><span>03</span>拖拽投喂<i aria-hidden="true">→</i></button>
+              <button class="stage-button" data-stage="3" aria-pressed="false"><span>04</span>书架积累<i aria-hidden="true">→</i></button>
+              <button class="stage-button" data-stage="4" aria-pressed="false"><span>05</span>知识回忆<i aria-hidden="true">→</i></button>
+              <button class="stage-button" data-stage="5" aria-pressed="false"><span>06</span>再次探索<i aria-hidden="true">↺</i></button>
+            </div>
+            <div class="learning-scene" id="learning-scene">
+              <div class="learning-page"><span class="page-tab" id="demo-tag">好奇心</span><h3 id="demo-title">今天遇到一个问题。</h3><p id="demo-text">把屏幕里的陌生概念框选出来，让看山帮你开始理解。</p><div class="concept-card" id="demo-concept">P(A|B) = ?</div></div>
+              <div class="demo-shelf" aria-label="示意知识书架"><div class="demo-books" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="new-book" id="new-book"></i></div><div class="wood-board"></div></div>
+              <div class="demo-pet-zone" id="feed-target"><img id="demo-pet" src="./assets/pets/read.png" width="320" height="320" alt="正在学习的像素看山" loading="lazy"><button id="feed-cookie" type="button" draggable="true" class="cookie" hidden aria-label="点击或拖动饼干投喂看山"><span aria-hidden="true"></span>投喂</button></div>
+              <p class="demo-feedback" id="demo-feedback" aria-live="polite">选择左侧阶段，体验一个知识的旅程。</p>
+            </div>
+          </div>
+          <div class="demo-footer"><p>此互动仅演示产品流程，不调用知乎服务，不保存学习数据。</p><button class="pixel-button small" id="next-stage" type="button">下一步 <span aria-hidden="true">→</span></button></div>
+        </div>
+        <div class="shelf-feature">
+          <figure class="screen-frame"><img src="./assets/screens/shelf.png" width="1288" height="800" alt="真实知识书架界面，合成演示笔记以不同颜色的像素书排列" loading="lazy"><figcaption>产品界面实录 · 15 条合成演示笔记</figcaption></figure>
+          <div><h3>看得见的成长。</h3><p>拖拽饼干投喂后，自动整理成知识笔记。每条实际保存的笔记变成一本独特的像素书，随学习逐渐填满书架。</p><h3>学过的，不再只是路过。</h3><p>下次遇到相关内容，看山在本地检索曾学笔记；你可以选择引用，确认后再让它帮忙解释。</p><figure class="recall-shot"><img src="./assets/screens/recall.png" width="788" height="813" alt="识别审阅页中看山想起以前学习内容的合成推荐" loading="lazy"><figcaption>相关知识推荐 · 本地检索示例</figcaption></figure></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell section outfit-section" id="outfits">
+      <div class="section-heading"><p class="chapter">CHAPTER 03 / 看山衣柜</p><h2>每天换一种心情。</h2><p>经典、像素、圣诞围巾和打工看山，挑一位今天陪你的伙伴。</p></div>
+      <div class="outfit-rack" role="group" aria-label="选择装扮，改变首屏看山形象">
+        <button class="outfit" type="button" data-outfit="classic" aria-pressed="false"><span class="outfit-scene classic-scene"><img src="./assets/pets/classic.png" alt="经典看山" width="320" height="320" loading="lazy"></span><span class="outfit-name">经典看山<small>最初的伙伴</small></span><span class="outfit-check" aria-hidden="true">✓</span></button>
+        <button class="outfit selected" type="button" data-outfit="pixel" aria-pressed="true"><span class="outfit-scene pixel-scene"><img src="./assets/pets/pixel.png" alt="像素看山" width="320" height="320" loading="lazy"></span><span class="outfit-name">像素看山<small>复古小世界</small></span><span class="outfit-check" aria-hidden="true">✓</span></button>
+        <button class="outfit" type="button" data-outfit="christmas" aria-pressed="false"><span class="outfit-scene christmas-scene"><img src="./assets/pets/christmas.png" alt="圣诞围巾看山" width="320" height="320" loading="lazy"></span><span class="outfit-name">圣诞围巾<small>温暖过冬</small></span><span class="outfit-check" aria-hidden="true">✓</span></button>
+        <button class="outfit" type="button" data-outfit="office" aria-pressed="false"><span class="outfit-scene office-scene"><img src="./assets/pets/office.png" alt="打工看山" width="320" height="320" loading="lazy"></span><span class="outfit-name">打工看山<small>并肩工作</small></span><span class="outfit-check" aria-hidden="true">✓</span></button>
+      </div>
+      <p class="outfit-feedback" aria-live="polite" id="outfit-feedback">当前选择：像素看山 · 点击装扮可切换首屏伙伴</p>
+    </section>
+
+    <section class="ecosystem"><div class="shell ecosystem-inner"><div class="eco-art" aria-hidden="true"><div class="pixel-book big"><i></i><b>?</b></div><span class="eco-star">✦</span><div class="eco-pet"><img src="./assets/pets/read.png" width="320" height="320" alt="" loading="lazy"></div></div><div><p class="chapter">CHAPTER 04 / 知乎知识生态</p><h2>把知乎的知识，<br>带到你的桌面。</h2><p>以刘看山的陪伴形象连接日常学习场景，以知乎直答 Agent 为知识问答能力，在截图、理解、积累和回忆之间建立一个有温度的学习循环。</p><p class="eco-privacy">本地 OCR · 用户确认外发文本 · 本地知识笔记与检索</p></div></div></section>
+
+    <section class="shell section download-section" id="download">
+      <div class="download-panel pixel-frame">
+        <div class="window-bar"><span><i></i> 开始与你的看山相伴</span><span aria-hidden="true">↓</span></div>
+        <div class="download-body">
+          <div><p class="chapter">WINDOWS / 客户端</p><h2>把看山带回桌面。</h2><p class="download-description">目标发行平台：Windows x64。按需选择免安装的便携 ZIP 或安装程序，不需要单独启动 OCR Worker。</p>
+            <div class="release-box">
+              <strong id="release-title">正式发行包准备中</strong>
+              <p id="release-detail">暂未开放正式客户端下载。</p>
+              <article class="release-asset">
+                <div class="release-asset-heading"><h3>便携版 · ZIP</h3><span class="release-status" id="portable-status">准备中</span></div>
+                <p>无需安装，完整解压后即可启动。</p>
+                <p class="release-file" id="portable-meta" hidden></p>
+                <details class="release-checksum" id="portable-checksum" hidden><summary>查看 SHA256 校验值</summary><code id="portable-digest"></code></details>
+                <a class="pixel-button primary" id="portable-download" hidden>下载便携版 ZIP <span aria-hidden="true">↓</span></a>
+                <a class="text-link" id="portable-mirror" hidden>国内备用下载 ↗</a>
+                <button class="pixel-button pending" id="portable-pending" type="button" disabled>待发布</button>
+              </article>
+              <article class="release-asset">
+                <div class="release-asset-heading"><h3>安装器版 · EXE</h3><span class="release-status" id="installer-status">准备中</span></div>
+                <p>通过安装向导完成安装，适合日常使用。</p>
+                <p class="release-file" id="installer-meta" hidden></p>
+                <details class="release-checksum" id="installer-checksum" hidden><summary>查看 SHA256 校验值</summary><code id="installer-digest"></code></details>
+                <a class="pixel-button primary" id="installer-download" hidden>下载安装器 EXE <span aria-hidden="true">↓</span></a>
+                <a class="text-link" id="installer-mirror" hidden>国内备用下载 ↗</a>
+                <button class="pixel-button pending" id="installer-pending" type="button" disabled>准备中</button>
+              </article>
+              <a class="text-link" data-releases-link hidden>查看 GitHub Releases <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+          <ol class="install-steps"><li><span>01</span><div><strong>选择发行包</strong><p>便携 ZIP 或安装器 EXE，二选一即可。</p></div></li><li><span>02</span><div><strong>解压或安装</strong><p>便携版完整解压并保留所有文件；安装器版按向导操作。</p></div></li><li><span>03</span><div><strong>启动看山桌宠</strong><p>便携版双击 KanshanPet.exe。按首次三步引导体验，Alt + Shift + G 截图，Esc 取消。</p></div></li></ol>
+        </div>
+      </div>
+      <p class="download-footnote">问答与知识笔记生成依赖知识服务可用性。截图识别及桌宠基础互动可在本地体验。<span id="repository-pending">开源仓库地址将在发布后配置。</span></p>
+    </section>
+  </main>
+  <footer><div class="shell footer-inner"><div><a class="brand footer-brand" href="#top"><img src="./assets/pets/pixel.png" alt="" width="320" height="320"><span>看山桌宠 · 知芽<small>让每一次好奇，都成为成长的种子。</small></span></a><p>知乎黑客松 S3 · 湾区共创季参赛作品</p></div><div class="footer-links"><a href="#features">产品介绍</a><a href="#download">下载与指南</a><a data-repo-link hidden>GitHub 源码 ↗</a><a href="#top">回到顶部 ↑</a></div><p class="copyright">刘看山角色、官方素材及相关衍生美术资源的权利归相应权利人所有，不纳入项目代码开源许可范围。本页面为参赛项目介绍，非知乎官方产品页面。</p></div></footer>
+</body>
+</html>
+
+

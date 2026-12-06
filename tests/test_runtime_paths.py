@@ -41,12 +41,46 @@ def test_service_address_can_be_changed_after_build(monkeypatch, tmp_path):
     )
 
 
+def test_remote_http_requires_explicit_opt_in(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime_paths, "distribution_root", lambda: tmp_path)
+    monkeypatch.delenv("KNOWLEDGE_API_BASE_URL", raising=False)
+    config = tmp_path / "knowledge_service.json"
+    config.write_text(
+        '{"base_url":"http://example.test:18888/","allow_insecure_http":true}', encoding="utf-8"
+    )
+    assert runtime_paths.knowledge_base_url() == "http://example.test:18888"
+    config.write_text('{"base_url":"https://example.test"}', encoding="utf-8")
+    assert runtime_paths.knowledge_base_url() == "https://example.test"
+
+
+def test_source_uses_same_config_as_release_template(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime_paths, "distribution_root", lambda: None)
+    monkeypatch.setattr(
+        runtime_paths, "__file__", str(tmp_path / "kanshan_pet/infrastructure/runtime_paths.py")
+    )
+    monkeypatch.delenv("KNOWLEDGE_API_BASE_URL", raising=False)
+    assert runtime_paths.knowledge_base_url() == "http://127.0.0.1:8000"
+    packaging = tmp_path / "packaging"
+    packaging.mkdir()
+    (packaging / "knowledge_service.json").write_text(
+        '{"base_url":"http://example.test:18888","allow_insecure_http":true}', encoding="utf-8"
+    )
+    assert runtime_paths.knowledge_base_url() == "http://example.test:18888"
+    monkeypatch.setenv("KNOWLEDGE_API_BASE_URL", "http://127.0.0.1:8000")
+    assert runtime_paths.knowledge_base_url() == "http://127.0.0.1:8000"
+
+
 @pytest.mark.parametrize(
     "contents",
     [
         "not json",
         "{}",
         '{"base_url":"http://remote.example"}',
+        '{"base_url":"http://remote.example","allow_insecure_http":false}',
+        '{"base_url":"http://remote.example","allow_insecure_http":"true"}',
+        '{"base_url":"http://remote.example","allow_insecure_http":1}',
+        '{"base_url":"http://user:password@remote.example","allow_insecure_http":true}',
+        '{"base_url":"ftp://remote.example","allow_insecure_http":true}',
         '{"base_url":"https://user:password@remote.example"}',
     ],
 )

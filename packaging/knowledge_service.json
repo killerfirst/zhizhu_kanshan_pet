@@ -1,3 +1,4 @@
 {
-  "base_url": "http://127.0.0.1:8000"
+  "base_url": "http://8.141.81.100:18888",
+  "allow_insecure_http": true
 }

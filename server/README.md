@@ -35,7 +35,7 @@ if (-not (Test-Path $secretFile)) {
 }
 ```
 
-不要把占位文字原样当作凭据使用。`server/.secrets/` 已加入 `.gitignore`，可以用 `git check-ignore server/.secrets/zhihu-agent-secrets.json` 确认忽略规则生效。配置文件以明文保存在磁盘，`.gitignore` 不提供加密；请限制 Windows ACL/Linux 文件权限，只允许运行服务的账户读取。配置在服务启动时加载，增加、删除或轮换 Secret 后都要停止并重启服务。旧的 `ZHIHU_ACCESS_SECRET` 环境变量不再读取。
+不要把占位文字原样当作凭据使用。源码布局使用 `server/.secrets/zhihu-agent-secrets.json`；为兼容队友服务器的独立部署布局，也支持 `kanshan_api/.secrets/zhihu-agent-secrets.json`，两者均存在时优先读取包内文件。所有层级的 `.secrets/` 和同名真实凭据文件均已加入 `.gitignore`，可用 `git check-ignore server/.secrets/zhihu-agent-secrets.json` 确认。配置文件以明文保存在磁盘，`.gitignore` 不提供加密；请限制 Windows ACL/Linux 文件权限，只允许运行服务的账户读取。配置在服务启动时加载，增加、删除或轮换 Secret 后都要停止并重启服务。旧的 `ZHIHU_ACCESS_SECRET` 环境变量不再读取。
 
 配置完成后，从仓库根目录按“本地运行”命令启动后端；另开 PowerShell 执行 `Invoke-RestMethod http://127.0.0.1:8000/health`，应返回 `status: ok`。健康检查只验证服务启动，不验证 Secret 是否有效；真实凭据需通过一次桌宠提问确认。不要为了测试而反复调用真实知乎服务。
 
@@ -63,7 +63,7 @@ Uvicorn 的 `POST /v1/answers` 访问日志只显示本服务返回的 HTTP 状�
 
 请求超过 30 秒时，桌宠会说明回答仍在等待，并允许用户选择继续或停止。继续会等待同一个请求，不会重新提交问题；停止会取消当前任务。请求最长约 305 秒，超过后显示超时失败；该等待在后台异步执行，不会阻塞桌面界面。
 
-桌面客户端默认连接 `http://127.0.0.1:8000`。远程部署时，在桌面客户端进程环境中设置 `KNOWLEDGE_API_BASE_URL` 为已部署的 HTTPS 服务地址；该变量不是密钥。服务端 Access Secret 仍只配置在服务器本地文件中。
+桌面客户端源码默认读取 `packaging/knowledge_service.json`，便携版读取 EXE 同级的 `knowledge_service.json`；也可在启动前设置 `KNOWLEDGE_API_BASE_URL` 覆盖地址。本地开发使用 `http://127.0.0.1:8000`。远程服务优先使用 HTTPS；配置文件只有显式设置布尔值 `allow_insecure_http: true` 才接受远程 HTTP，当前比赛联调已开启，不应传输敏感文本。地址不是密钥，服务端 Access Secret 仍只配置在服务器本地文件中。
 
 Uvicorn 是 ASGI 运行器，作为服务端运行依赖纳入共享 `uv.lock`，不启用 `standard` extra。本地/自动化测试优先通过 ASGI transport，不要求真实知乎网络请求。
 

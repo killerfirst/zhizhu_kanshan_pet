@@ -1,10 +1,10 @@
 <div align="center">
 
-# 看山桌宠
+# 看山桌宠 · 知芽
 
-**Kanshan Desktop Pet**
+**Kanshan Desktop Pet · Zhiya**
 
-让好奇心有个伴，让知识可以被投喂。
+让每一次好奇，都成为成长的种子。
 
 ![Windows](https://img.shields.io/badge/Platform-Windows-0078D4?style=flat-square&logo=windows&logoColor=white)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
@@ -19,7 +19,7 @@
 
 </div>
 
-看山是一个面向 Windows 的 AI 桌面陪伴与知识辅助工具。它不仅可以陪你互动，还能通过主动截图、智能问答和知识投喂，帮助你理解屏幕上的内容，并将学到的知识沉淀为本地笔记。
+**看山桌宠 · 知芽** 是一个面向 Windows 的 AI 桌面陪伴与知识成长工具。遇到不懂的内容，截图问看山；学到新知识，就投喂给它，让每一份理解变成书架上的一本书，并在下一次探索中重新唤醒已有知识。知芽寓意知识从好奇中萌芽，在陪伴中不断成长。
 
 ## 核心特性
 
@@ -45,9 +45,11 @@
 
 ## 快速开始
 
-目前为源码开发版本，尚未发布 Windows 安装包。需要 Windows、Git（获取源码）和 [uv](https://docs.astral.sh/uv/)；Python 版本固定为 3.12。
+Windows x64 的 ZIP 便携版与 EXE 安装版（v1.0.0）均已在本地构建完成，包含 Nuitka Standalone 客户端、独立 OCR Worker 与离线模型，不含服务端。两个发行候选仍待人工端到端、安装及卸载验收，尚未正式发布。便携版须完整解压后运行 `KanshanPet.exe`；安装版可自选安装目录（包括 D 盘），安装后从开始菜单启动。构建步骤、服务器地址配置和验证状态见 [Windows 打包记录](docs/reports/phase06-windows-packaging.md)。
 
-Windows x64 便携版试包准备进行中，使用 Nuitka Standalone 与独立 OCR Worker。构建步骤、服务器地址配置和验证状态见 [便携版试包记录](docs/reports/phase06-windows-packaging.md)；尚未生成可验收的发行 EXE。
+源码开发需要 Windows、Git（获取源码）和 [uv](https://docs.astral.sh/uv/)；Python 版本固定为 3.12。
+
+比赛产品官网已完成本地开发与发布配置，待视觉验收和发布授权。可在浏览器打开 `website/index.html` 预览；[官网与 Pages/Releases 发布指南](website/README.md)。当前不提供正式客户端下载。
 
 ### 启动客户端
 
@@ -62,14 +64,14 @@ uv run --locked python -m kanshan_pet
 
 ### 启动知识服务
 
-若需要真实知乎问答和生成知识笔记，须配置有权限的知乎 Access Secret，并在另一个 PowerShell 中启动本项目服务端。
+源码客户端及便携版默认使用 `packaging/knowledge_service.json` 中的比赛后端地址；已部署服务可用时，无需在本地启动后端。若要本地开发、自行测试真实知乎问答或生成知识笔记，须配置有权限的知乎 Access Secret，并在另一个 PowerShell 中启动本项目服务端。
 
 ```powershell
 uv sync --locked --package kanshan-pet-server
 uv run --locked --package kanshan-pet-server uvicorn kanshan_api.app:app --app-dir server --host 127.0.0.1 --port 8000
 ```
 
-客户端默认连接 `http://127.0.0.1:8000`，可在启动前通过环境变量 `KNOWLEDGE_API_BASE_URL` 指定服务地址。凭据仅在后端配置，禁止放入客户端或 Git。完整配置、远程部署安全边界和故障排查见 [服务端说明](server/README.md)。
+本地开发时，在启动客户端的 PowerShell 中执行 `$env:KNOWLEDGE_API_BASE_URL = 'http://127.0.0.1:8000'` 再启动客户端。便携版可修改 EXE 同级 `knowledge_service.json` 后重启。远程地址应优先使用 HTTPS；当前比赛联调配置显式开启 `allow_insecure_http`，HTTP 不加密，请勿传输敏感文本。凭据仅在后端配置，禁止放入客户端或 Git。完整配置、远程部署安全边界和故障排查见 [服务端说明](server/README.md)。
 
 没有知乎凭据时，可使用 [本地合成回答演示](docs/DEVELOPMENT.md#无密钥演示) 体验问答与投喂。
 
@@ -119,6 +121,7 @@ kanshan_pet/          # 客户端：桌宠、UI、截图、OCR、历史与素材
 server/               # FastAPI 服务端与知识服务适配器
 tests/                # 客户端与服务端测试
 docs/                 # 架构、设计、开发指南与验收记录
+website/              # 独立静态产品官网、Pages 发布准备
 pyproject.toml        # 客户端依赖与 workspace 配置
 uv.lock               # 共享依赖锁文件
 ```

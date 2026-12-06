@@ -91,6 +91,17 @@ def test_knowledge_client_reads_portable_config_and_rejects_invalid_config(
     _finish(client, QSignalSpy(client.closed))
     assert calls == ["https://knowledge.example.test/v1/answers"]
 
+    config.write_text(
+        '{"base_url":"http://knowledge.example.test:18888","allow_insecure_http":true}',
+        encoding="utf-8",
+    )
+    client = KnowledgeClient(transport=transport)
+    answers = QSignalSpy(client.answer_ready)
+    assert client.ask(_context())
+    assert _wait(answers, client.answer_ready)
+    _finish(client, QSignalSpy(client.closed))
+    assert calls[-1] == "http://knowledge.example.test:18888/v1/answers"
+
     config.write_text("invalid", encoding="utf-8")
     client = KnowledgeClient(transport=transport)
     failures = QSignalSpy(client.failed)
@@ -98,7 +109,7 @@ def test_knowledge_client_reads_portable_config_and_rejects_invalid_config(
     assert _wait(failures, client.failed)
     _finish(client, QSignalSpy(client.closed))
     assert failures.at(0)[1].code == "invalid_service_config"
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_composed_review_keeps_v1_text_only_payload(qt_app):

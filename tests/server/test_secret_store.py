@@ -1,7 +1,28 @@
 import json
 
 import pytest
+import server.kanshan_api.provider.secret_store as secret_module
 from server.kanshan_api.provider.secret_store import SecretConfigurationError, SecretStore
+
+
+@pytest.mark.parametrize("layout", ["source", "flat", "both", "missing"])
+def test_secret_store_resolves_deployment_layouts(monkeypatch, tmp_path, layout):
+    package = tmp_path / "kanshan_api"
+    monkeypatch.setattr(secret_module, "__file__", str(package / "provider/secret_store.py"))
+    for label, directory in (("source", tmp_path), ("flat", package)):
+        if layout in (label, "both"):
+            private = directory / ".secrets"
+            private.mkdir(parents=True)
+            (private / "zhihu-agent-secrets.json").write_text(
+                json.dumps({"secrets": [f"synthetic-{label}"]}), encoding="utf-8"
+            )
+    expected = {
+        "source": ("synthetic-source",),
+        "flat": ("synthetic-flat",),
+        "both": ("synthetic-flat",),
+        "missing": (),
+    }
+    assert SecretStore().load() == expected[layout]
 
 
 def test_secret_store_loads_up_to_five_secrets_in_file_order(tmp_path):

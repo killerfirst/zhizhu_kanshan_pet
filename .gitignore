@@ -20,7 +20,8 @@ dist/
 .env
 .env.*
 !.env.example
-server/.secrets/
+.secrets/
+zhihu-agent-secrets.json
 
 # Application data and local experiments
 *.sqlite
@@ -29,6 +30,8 @@ server/.secrets/
 .scratch/
 .references/
 /刘看山素材/
+/zhihu_kanshan_pet_project/
+/zhihu_kanshan_pet_project.zip
 
 # Editor and operating system files
 .idea/

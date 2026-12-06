@@ -33,20 +33,26 @@ def worker_command() -> tuple[str, list[str]]:
 
 
 def knowledge_base_url(explicit: str | None = None) -> str:
-    """The bundled JSON contains an address only, never credentials."""
+    """Resolve the service address without putting credentials in client config."""
     override = explicit or os.getenv("KNOWLEDGE_API_BASE_URL")
     if override is not None:
         return override.rstrip("/")
     root = distribution_root()
-    if root is None:
-        return DEFAULT_KNOWLEDGE_URL
+    config_path = (
+        root / "knowledge_service.json"
+        if root is not None
+        else Path(__file__).resolve().parents[2] / "packaging" / "knowledge_service.json"
+    )
     try:
-        config = json.loads((root / "knowledge_service.json").read_text(encoding="utf-8-sig"))
+        config = json.loads(config_path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return DEFAULT_KNOWLEDGE_URL
     except (OSError, ValueError) as exc:
         raise ValueError("invalid knowledge service configuration") from exc
     if not isinstance(config, dict) or not isinstance(config.get("base_url"), str):
+        raise ValueError("invalid knowledge service configuration")
+    allow_insecure_http = config.get("allow_insecure_http", False)
+    if not isinstance(allow_insecure_http, bool):
         raise ValueError("invalid knowledge service configuration")
     url = config["base_url"].strip().rstrip("/")
     try:
@@ -61,7 +67,10 @@ def knowledge_base_url(explicit: str | None = None) -> str:
             and (
                 parsed.scheme == "https"
                 or (
-                    parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                    parsed.scheme == "http"
+                    and (
+                        allow_insecure_http or parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                    )
                 )
             )
         )
