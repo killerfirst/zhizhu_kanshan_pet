@@ -183,3 +183,21 @@ def test_status_priority_and_task_owned_cleanup(qt_app):
         assert not bubble.dismiss_task("a")
     finally:
         bubble.close()
+
+
+def test_full_answer_button_shows_for_preview_and_requests_full_view(qt_app):
+    bubble = make_bubble(qt_app)
+    spy = QSignalSpy(bubble.full_answer_requested)
+    try:
+        bubble.show_message("简短预览……", kind="answer", full_answer=True)
+        buttons = {button.text(): button for button in bubble.findChildren(QPushButton)}
+        assert buttons["查看完整回答"].isVisible()
+        assert not buttons["下一页"].isVisible()
+        QTest.mouseClick(buttons["查看完整回答"], Qt.MouseButton.LeftButton)
+        assert spy.count() == 1
+
+        bubble.show_message("普通完整回答", kind="answer")
+        buttons = {button.text(): button for button in bubble.findChildren(QPushButton)}
+        assert not buttons["查看完整回答"].isVisible()
+    finally:
+        bubble.close()

@@ -7,7 +7,7 @@ from functools import cache
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPolygon
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 PAPER = "#fbf1df"
@@ -20,6 +20,32 @@ ACCENT = "#b54d2d"
 GOLD = "#ffcc43"
 HONEY = "#ffe39a"
 UI_ASSETS = Path(__file__).parents[1] / "assets" / "ui"
+FONT_DIR = Path(__file__).parents[1] / "assets" / "fonts"
+FONT_FAMILY = "HarmonyOS Sans SC"
+
+
+def install_application_font(application: QApplication, *, font_dir=None) -> str | None:
+    """Register the bundled HarmonyOS Sans SC font and set it as the default.
+
+    Loads ``*.ttf``/``*.otf`` from ``assets/fonts``, then falls back to a
+    system-installed copy, and finally to the platform default when the font is
+    absent, so the client keeps working before the font file is added.
+    """
+    source = FONT_DIR if font_dir is None else font_dir
+    registered: list[str] = []
+    if source.is_dir():
+        for path in sorted((*source.glob("*.ttf"), *source.glob("*.otf"))):
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id >= 0:
+                registered.extend(QFontDatabase.applicationFontFamilies(font_id))
+    if FONT_FAMILY in registered:
+        family = FONT_FAMILY
+    elif font_dir is None and FONT_FAMILY in set(QFontDatabase.families()):
+        family = FONT_FAMILY
+    else:
+        return None
+    application.setFont(QFont(family))
+    return family
 
 
 def desktop_icon() -> QIcon:

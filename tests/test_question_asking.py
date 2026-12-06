@@ -355,3 +355,26 @@ def test_fast_follow_up_escalates_only_when_deep_request_succeeds(qt_app):
         next_session, QuestionContext(source_task_id=next_session, text="新问题")
     )
     assert knowledge.requests[-1][0].answer_mode is None
+
+
+def test_answer_mode_reflects_last_completed_answer_for_display(qt_app):
+    from kanshan_pet.domain.conversation import DEEP_EXPLANATION_PROMPT
+
+    controller, capture, ocr, knowledge = _setup()
+    assert controller.answer_mode is None
+
+    session = _review_ready(controller, capture, ocr)
+    assert controller.confirm_and_ask(
+        session, QuestionContext(source_task_id=session, text="材料", answer_mode="fast")
+    )
+    assert controller.answer_mode is None
+    knowledge.answer_ready.emit(str(session), Answer(task_id=session, text="简答"))
+    assert controller.answer_mode == "fast"
+
+    assert controller.ask_follow_up(session, DEEP_EXPLANATION_PROMPT)
+    request_id = knowledge.requests[-1][1]
+    knowledge.answer_ready.emit(str(request_id), Answer(task_id=request_id, text="深入"))
+    assert controller.answer_mode == "deep"
+
+    controller.begin_capture()
+    assert controller.answer_mode is None

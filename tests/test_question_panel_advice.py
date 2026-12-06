@@ -1,12 +1,15 @@
 """Review UI keeps local hints separate from explicit submission."""
 
+from datetime import datetime
 from uuid import uuid4
 
+from kanshan_pet.domain.history import KnowledgeNote, NoteMatch
 from kanshan_pet.domain.intent_advice import ContentKind, Intent
 from kanshan_pet.domain.question import QuestionContextDraft
 from kanshan_pet.ui.question_panel import QuestionPanel
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QSignalSpy, QTest
+from PySide6.QtWidgets import QLabel, QPushButton
 
 
 def _draft(text="材料", warning=None):
@@ -171,5 +174,43 @@ def test_deep_explanation_has_an_explicit_mode_and_other_tasks_keep_default(qt_a
         panel.intent_buttons[Intent.SUMMARIZE].click()
         panel.ask_button.click()
         assert requested.at(1)[0].answer_mode is None
+    finally:
+        panel.close()
+
+
+def test_memory_matches_render_as_compact_single_rows(qt_app):
+    panel = QuestionPanel()
+    note = KnowledgeNote(id="n1", created_at=datetime(2026, 1, 1), text="条件概率\n笔记正文")
+    excerpt = "在已知事件 B 发生的条件下，事件 A 发生的概率。"
+    try:
+        panel.set_memory_matches([NoteMatch(note=note, excerpt=excerpt)])
+
+        assert not panel.memory_box.isHidden()
+        assert len(panel.memory_checks) == 1
+        assert panel.memory_checks[0].accessibleName() == "引用 条件概率"
+
+        labels = panel.memory_box.findChildren(QLabel)
+        title = next(label for label in labels if label.toolTip() == "条件概率")
+        snippet = next(label for label in labels if label.toolTip() == excerpt)
+        assert title.property("role") == "heading"
+        assert not title.wordWrap()
+        assert not snippet.wordWrap()
+        buttons = {button.text() for button in panel.memory_box.findChildren(QPushButton)}
+        assert "查看笔记" in buttons
+    finally:
+        panel.close()
+
+
+def test_memory_matches_checking_toggles_label_and_keeps_full_text(qt_app):
+    panel = QuestionPanel()
+    note = KnowledgeNote(id="n1", created_at=datetime(2026, 1, 1), text="条件概率\n笔记正文")
+    excerpt = "在已知事件 B 发生的条件下。"
+    try:
+        panel.set_memory_matches([NoteMatch(note=note, excerpt=excerpt)])
+        check = panel.memory_checks[0]
+        check.setChecked(True)
+        assert check.text() == "已引用"
+        labels = panel.memory_box.findChildren(QLabel)
+        assert any(label.toolTip() == "条件概率" for label in labels)
     finally:
         panel.close()

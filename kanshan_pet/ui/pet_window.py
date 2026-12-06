@@ -34,7 +34,7 @@ from .animation_catalog import DEFAULT_MANIFEST, CharacterCatalog
 from .animation_catalog import load_classic_catalog as load_catalog
 from .animation_player import AnimationPlayer
 from .answer_card import AnswerCard, answer_card_rect_for_anchor
-from .answer_display import choose_answer_surface
+from .answer_display import choose_answer_surface, markdown_to_plain_text, preview_text
 from .chat_transcript import chat_avatar
 from .desktop_theme import desktop_icon
 from .dialogue_bubble import DialogueBubble
@@ -174,6 +174,7 @@ class PetWindow(QWidget):
         self._connect_answer_cookie(self._bubble.feeding_cookie)
         self._bubble.follow_up_actions.requested.connect(self._open_follow_up)
         self._bubble.follow_up_actions.cancel_requested.connect(self._cancel_follow_up)
+        self._bubble.full_answer_requested.connect(self._show_full_answer)
         self._answer_card: AnswerCard | None = None
         self._current_answer: Answer | None = None
         self._presented_turn_count = -1
@@ -314,6 +315,7 @@ class PetWindow(QWidget):
         *,
         kind: Literal["interaction", "answer", "feedback", "status"] = "interaction",
         task_id: str | None = None,
+        full_answer: bool = False,
     ) -> None:
         """Display local plain text; answer task validation belongs to the app layer."""
         if self._closed or not text.strip():
@@ -345,6 +347,7 @@ class PetWindow(QWidget):
             follow_up_available=available,
             follow_up_pending=pending,
             follow_up_message=self._follow_up_hint() if available or pending else "",
+            full_answer=full_answer,
         )
 
     def _show_question_review(self, task_id, draft) -> None:
@@ -498,29 +501,65 @@ class PetWindow(QWidget):
         controller = getattr(self._app_controller, "question_controller", None)
         can_follow_up = getattr(controller, "can_follow_up", False)
         hint = self._follow_up_hint()
+        mode = getattr(controller, "answer_mode", None)
         self._configure_answer_cookie(self._bubble.feeding_cookie, answer)
-        if (
-            choose_answer_surface(
-                answer.text,
-                fits_one_bubble_page=self._bubble.fits_answer_on_one_page(
-                    answer.text, available, follow_up=bool(can_follow_up or hint)
-                ),
-            )
-            == "bubble"
-        ):
+        surface = choose_answer_surface(
+            answer.text,
+            fits_one_bubble_page=self._bubble.fits_answer_on_one_page(
+                answer.text, available, follow_up=bool(can_follow_up or hint)
+            ),
+            answer_mode=mode,
+        )
+        if surface == "bubble":
             if self._answer_card is not None:
                 self._answer_card.hide_card()
             self._bubble.dismiss()
-            self.show_message(answer.text, kind="answer", task_id=str(answer.task_id))
+            if mode == "fast":
+                plain = markdown_to_plain_text(answer.text)
+                if self._bubble.fits_answer_on_one_page(
+                    plain, available, follow_up=bool(can_follow_up or hint)
+                ):
+                    self.show_message(plain, kind="answer", task_id=str(answer.task_id))
+                else:
+                    self.show_message(
+                        preview_text(plain),
+                        kind="answer",
+                        task_id=str(answer.task_id),
+                        full_answer=True,
+                    )
+            else:
+                self.show_message(answer.text, kind="answer", task_id=str(answer.task_id))
         else:
             self._bubble.dismiss()
-            if self._answer_card is None:
-                self._answer_card = AnswerCard(self)
-                self._answer_card.follow_up_actions.requested.connect(self._open_follow_up)
-                self._connect_answer_cookie(self._answer_card.feeding_cookie)
-            self._configure_answer_cookie(self._answer_card.feeding_cookie, answer)
-            self._answer_card.follow_up_actions.configure(can_follow_up, message=hint)
-            self._answer_card.show_answer(answer.text, self.geometry(), available)
+            self._show_answer_card(answer, available, can_follow_up=can_follow_up, hint=hint)
+
+    def _show_answer_card(
+        self, answer: Answer, available: QRect, *, can_follow_up: bool, hint: str
+    ) -> None:
+        if self._answer_card is None:
+            self._answer_card = AnswerCard(self)
+            self._answer_card.follow_up_actions.requested.connect(self._open_follow_up)
+            self._connect_answer_cookie(self._answer_card.feeding_cookie)
+        self._configure_answer_cookie(self._answer_card.feeding_cookie, answer)
+        self._answer_card.follow_up_actions.configure(can_follow_up, message=hint)
+        self._answer_card.show_answer(answer.text, self.geometry(), available)
+
+    def _show_full_answer(self) -> None:
+        if self._closed or self._current_answer is None:
+            return
+        controller = getattr(self._app_controller, "question_controller", None)
+        if getattr(controller, "follow_up_pending", False):
+            return
+        self._bubble.dismiss()
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        self._show_answer_card(
+            self._current_answer,
+            screen.availableGeometry(),
+            can_follow_up=getattr(controller, "can_follow_up", False),
+            hint=self._follow_up_hint(),
+        )
 
     def _open_current_answer(self) -> None:
         if self._closed or self._current_answer is None:

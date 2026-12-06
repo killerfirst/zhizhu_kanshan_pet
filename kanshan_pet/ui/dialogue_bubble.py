@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -17,6 +17,8 @@ from .follow_up_actions import FollowUpActions
 
 class DialogueBubble(QWidget):
     """Show at most one paged message, with timers owned by this widget."""
+
+    full_answer_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
@@ -37,6 +39,9 @@ class DialogueBubble(QWidget):
         self._next.clicked.connect(self._next_page)
         self._close = QPushButton("关闭", self)
         self._close.clicked.connect(self.dismiss)
+        self._full_answer = QPushButton("查看完整回答", self)
+        self._full_answer.clicked.connect(lambda _checked=False: self.full_answer_requested.emit())
+        self._full_answer.hide()
         self.follow_up_actions = FollowUpActions(self)
         self.feeding_cookie = AnswerCookie(self)
         self.feeding_hint = QLabel("拖给看山", self)
@@ -47,6 +52,7 @@ class DialogueBubble(QWidget):
         buttons.addWidget(self.feeding_cookie)
         buttons.addWidget(self.feeding_hint)
         buttons.addStretch()
+        buttons.addWidget(self._full_answer)
         buttons.addWidget(self._next)
         buttons.addWidget(self._close)
         layout = QVBoxLayout(self)
@@ -68,6 +74,7 @@ class DialogueBubble(QWidget):
         self._units: tuple[str, ...] = ()
         self._typed_count = 0
         self._kind: Literal["interaction", "answer", "feedback", "status"] = "interaction"
+        self._show_full_answer = False
         self._task_id: str | None = None
         self._body_width = 140
         self._tail_side = "bottom"
@@ -89,6 +96,7 @@ class DialogueBubble(QWidget):
         follow_up_available: bool = False,
         follow_up_pending: bool = False,
         follow_up_message: str = "",
+        full_answer: bool = False,
     ) -> None:
         current_kind = self.message_kind
         if kind not in ("interaction", "answer", "feedback", "status"):
@@ -103,9 +111,11 @@ class DialogueBubble(QWidget):
         self._hide_timer.stop()
         self._kind = kind
         self._task_id = task_id
+        self._show_full_answer = bool(full_answer and kind == "answer")
         feeding = kind == "answer" and self.feeding_cookie.isEnabled()
         self.feeding_cookie.setVisible(feeding)
         self.feeding_hint.setVisible(feeding)
+        self._full_answer.setVisible(self._show_full_answer)
         metrics = self._label.fontMetrics()
         show_actions = kind in {"answer", "status"} and (
             follow_up_available or follow_up_pending or bool(follow_up_message)
@@ -174,9 +184,11 @@ class DialogueBubble(QWidget):
         self._typing_timer.stop()
         self._hide_timer.stop()
         self._task_id = None
+        self._show_full_answer = False
         self.follow_up_actions.hide()
         self.feeding_cookie.hide()
         self.feeding_hint.hide()
+        self._full_answer.hide()
         self.hide()
 
     def dismiss_task(self, task_id: str) -> bool:
@@ -214,7 +226,9 @@ class DialogueBubble(QWidget):
         )
         self._units = graphemes(rendered)
         self._label.setText("")
-        self._next.setVisible(self._page_index < len(self._pages) - 1)
+        self._next.setVisible(
+            self._page_index < len(self._pages) - 1 and not self._show_full_answer
+        )
         visible_count = sum(unit not in ("\n", "\r\n") for unit in graphemes("".join(self._pages)))
         self._typing_timer.start(typing_interval_ms(visible_count))
 

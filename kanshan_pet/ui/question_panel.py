@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -26,6 +27,31 @@ from kanshan_pet.domain.question import QuestionContext, QuestionContextDraft
 
 from .bubble_geometry import bubble_rect_for_anchor
 from .desktop_theme import EDGE, PAPER, WIDGET_STYLE, PixelButton, style_native_caption
+
+
+class _ElidedLabel(QLabel):
+    """Single-line label that elides overflow and keeps the full text as a tooltip."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._full_text = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(False)
+
+    def setText(self, text: str) -> None:
+        self._full_text = text
+        self.setToolTip(text if text else "")
+        self._elide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        width = max(1, self.contentsRect().width())
+        super().setText(
+            self.fontMetrics().elidedText(self._full_text, Qt.TextElideMode.ElideRight, width)
+        )
 
 
 class QuestionPanel(QDialog):
@@ -454,27 +480,27 @@ class QuestionPanel(QDialog):
         self.memory_checks = []
         for match in self._memory_matches:
             row = QWidget(self.memory_box)
-            layout = QVBoxLayout(row)
+            layout = QHBoxLayout(row)
             layout.setContentsMargins(0, 0, 0, 0)
-            header = QHBoxLayout()
+            layout.setSpacing(6)
             check = QCheckBox("引用", row)
             check.setAccessibleName(f"引用 {match.note.title}")
-            title = QLabel(match.note.title, row)
-            title.setTextFormat(Qt.TextFormat.PlainText)
-            title.setWordWrap(True)
+            title = _ElidedLabel(row)
             title.setProperty("role", "heading")
+            title.setMaximumWidth(140)
+            title.setText(match.note.title)
+            excerpt = _ElidedLabel(row)
+            excerpt.setProperty("role", "muted")
+            excerpt.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            excerpt.setText(match.excerpt)
             view = QPushButton("查看笔记", row)
             view.clicked.connect(
                 lambda _=False, note=match.note: self._read_text(note.title, note.text)
             )
-            header.addWidget(check)
-            header.addWidget(title, 1)
-            header.addWidget(view)
-            layout.addLayout(header)
-            excerpt = QLabel(match.excerpt, row)
-            excerpt.setTextFormat(Qt.TextFormat.PlainText)
-            excerpt.setWordWrap(True)
-            layout.addWidget(excerpt)
+            layout.addWidget(check)
+            layout.addWidget(title)
+            layout.addWidget(excerpt, 1)
+            layout.addWidget(view)
             self._memory_rows.addWidget(row)
             self.memory_checks.append(check)
             check.toggled.connect(

@@ -100,6 +100,11 @@ class QuestionController(QObject):
         return self._confirmed_context.text if self._confirmed_context is not None else ""
 
     @property
+    def answer_mode(self) -> AnswerMode | None:
+        """Mode of the most recently completed answer, for display routing."""
+        return self._last_answer_mode
+
+    @property
     def pending_follow_up(self) -> str:
         return self._follow_up
 
