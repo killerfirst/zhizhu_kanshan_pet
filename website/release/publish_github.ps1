@@ -3,6 +3,10 @@
 param([switch]$Publish, [string]$ArtifactsRoot)
 
 $ErrorActionPreference = 'Stop'
+# GitHub CLI emits UTF-8 JSON. Windows PowerShell 5.1 may otherwise decode it
+# with the ANSI/OEM code page, swallowing JSON quotes next to Chinese text.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
 $repo = 'killerfirst/zhizhu_kanshan_pet'
 $repoUrl = "https://github.com/$repo"
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -19,8 +23,12 @@ function Read-GhJson([string]$endpoint) {
 }
 
 $configPath = Join-Path $root 'website/site-config.js'
-$reader = 'const fs=require("node:fs"),vm=require("node:vm");const c={window:{}};vm.runInNewContext(fs.readFileSync(process.argv[1],"utf8"),c);console.log(JSON.stringify(c.window.KANSHAN_SITE_CONFIG));'
-$config = (Invoke-Checked node @('-e', $reader, $configPath)) | ConvertFrom-Json
+# Windows PowerShell 5.1 strips embedded double quotes from native argv.
+# Supply JavaScript over stdin instead of node -e; the config path is argv[2].
+$reader = 'const fs=require("node:fs"),vm=require("node:vm");const c={window:{}};vm.runInNewContext(fs.readFileSync(process.argv[2],"utf8"),c);console.log(JSON.stringify(c.window.KANSHAN_SITE_CONFIG));'
+$configJson = $reader | & node '-' $configPath
+if ($LASTEXITCODE -ne 0) { throw "Unable to read site-config.js (node exit $LASTEXITCODE)." }
+$config = ($configJson -join "`n") | ConvertFrom-Json
 $tag = $config.release.version
 if ($config.repositoryUrl -ne $repoUrl -or $tag -ne 'v1.0.0') { throw 'Unexpected repository or version in site-config.js.' }
 $assets = @()
@@ -115,8 +123,15 @@ if ($LASTEXITCODE -eq 1) { Invoke-Checked git @('commit','-m','release: enable v
 elseif ($LASTEXITCODE -ne 0) { throw 'Unable to inspect website config changes.' }
 Invoke-Checked git @('push','origin',$branch)
 
-$pagesResult = & gh api "repos/$repo/pages" 2>&1
-if ($LASTEXITCODE -ne 0) {
+$savedErrorPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    $pagesResult = & gh api "repos/$repo/pages" 2>&1
+    $pagesExitCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $savedErrorPreference
+}
+if ($pagesExitCode -ne 0) {
     if (($pagesResult -join "`n") -notmatch '404') { throw 'Pages API read failed; check GitHub permissions.' }
     Invoke-Checked gh @('api','--method','POST',"repos/$repo/pages",'-f','build_type=workflow')
 } else {
