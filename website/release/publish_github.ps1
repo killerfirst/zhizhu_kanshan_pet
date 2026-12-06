@@ -87,6 +87,7 @@ if ($null -eq $release) {
     $commit = (Invoke-Checked git @('rev-parse','HEAD') | Select-Object -First 1).Trim()
     $notes = Join-Path $PSScriptRoot 'RELEASE_NOTES_v1.0.0.md'
     $args = @('release','create',$tag,'--repo',$repo,'--target',$commit,'--title','看山桌宠 · 知芽 v1.0.0','--notes-file',$notes,'--draft','--prerelease')
+    Write-Host 'Creating the draft and uploading four release files (this may take several minutes)...'
     Invoke-Checked gh ($args + @($assets | ForEach-Object { $_.File.FullName }))
     $release = @(Read-GhJson "repos/$repo/releases?per_page=100" | Where-Object tag_name -eq $tag) | Select-Object -First 1
 }
@@ -95,23 +96,40 @@ foreach ($entry in $assets) {
     $matches = @($release.assets | Where-Object name -ceq $entry.File.Name)
     if ($matches.Count -eq 0) { Invoke-Checked gh @('release','upload',$tag,$entry.File.FullName,'--repo',$repo) }
 }
+# Release drafts may have temporary download URLs. Validate all four assets
+# before publishing, then fetch the public release and validate the final URLs.
+function Assert-ReleaseAssets($releaseData, [switch]$RequirePublishedUrl) {
+    if ($null -eq $releaseData -or $releaseData.tag_name -cne $tag) { throw 'Unexpected release tag.' }
+    if ($RequirePublishedUrl -and $releaseData.draft) { throw 'Release is still a draft.' }
+    foreach ($entry in $assets) {
+        $matches = @($releaseData.assets | Where-Object name -ceq $entry.File.Name)
+        if ($matches.Count -ne 1) { throw "Missing/duplicate release attachment: $($entry.File.Name)" }
+        $asset = $matches[0]
+        if ($asset.state -ne 'uploaded' -or $asset.size -ne $entry.File.Length) { throw "Remote attachment mismatch: $($entry.File.Name). No overwrite attempted." }
+        if ($asset.digest -and $asset.digest.ToLowerInvariant() -ne "sha256:$($entry.Sha)") { throw "Remote digest mismatch: $($entry.File.Name)" }
+        if ($RequirePublishedUrl) {
+            $expected = "$repoUrl/releases/download/$tag/$($entry.File.Name)"
+            if ($asset.browser_download_url -cne $expected) { throw "Unexpected published download URL for $($entry.File.Name): $($asset.browser_download_url); expected $expected" }
+        }
+    }
+}
 $release = @(Read-GhJson "repos/$repo/releases?per_page=100" | Where-Object tag_name -eq $tag) | Select-Object -First 1
+Assert-ReleaseAssets $release
+Write-Host 'All four remote release assets verified.'
+if ($release.draft) {
+    Write-Host 'Publishing the verified draft release...'
+    Invoke-Checked gh @('release','edit',$tag,'--repo',$repo,'--draft=false','--prerelease')
+}
+$live = Read-GhJson "repos/$repo/releases/tags/$tag"
+Assert-ReleaseAssets $live -RequirePublishedUrl
 foreach ($entry in $assets) {
-    $matches = @($release.assets | Where-Object name -ceq $entry.File.Name)
-    if ($matches.Count -ne 1) { throw "Missing/duplicate release attachment: $($entry.File.Name)" }
-    $asset = $matches[0]
-    if ($asset.state -ne 'uploaded' -or $asset.size -ne $entry.File.Length) { throw "Remote attachment mismatch: $($entry.File.Name). No overwrite attempted." }
-    if ($asset.digest -and $asset.digest.ToLowerInvariant() -ne "sha256:$($entry.Sha)") { throw "Remote digest mismatch: $($entry.File.Name)" }
     if ($entry.Kind -ne 'checksum') {
-        $expected = "$repoUrl/releases/download/$tag/$($entry.File.Name)"
-        if ($asset.browser_download_url -cne $expected) { throw 'Unexpected download URL.' }
+        $asset = $live.assets | Where-Object name -ceq $entry.File.Name
         $config.release.artifacts.($entry.Kind).downloadUrl = $asset.browser_download_url
         $config.release.artifacts.($entry.Kind).status = 'published'
     }
 }
-if ($release.draft) { Invoke-Checked gh @('release','edit',$tag,'--repo',$repo,'--draft=false','--prerelease') }
-$live = Read-GhJson "repos/$repo/releases/tags/$tag"
-if ($live.draft) { throw 'Release is still a draft.' }
+Write-Host 'Public release and final download URLs verified.'
 
 # Persist only confirmed browser_download_url values, then publish the site.
 $js = "window.KANSHAN_SITE_CONFIG = $($config | ConvertTo-Json -Depth 10);`n"
