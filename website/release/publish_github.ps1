@@ -29,11 +29,11 @@ $reader = 'const fs=require("node:fs"),vm=require("node:vm");const c={window:{}}
 $configJson = $reader | & node '-' $configPath
 if ($LASTEXITCODE -ne 0) { throw "Unable to read site-config.js (node exit $LASTEXITCODE)." }
 $config = ($configJson -join "`n") | ConvertFrom-Json
-$tag = $config.release.version
-if ($config.repositoryUrl -ne $repoUrl -or $tag -ne 'v1.0.0') { throw 'Unexpected repository or version in site-config.js.' }
+$tag = $config.release.versions[0].version
+if ($config.repositoryUrl -ne $repoUrl -or $tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Unexpected repository or version in site-config.js.' }
 $assets = @()
 foreach ($kind in @('portable', 'installer')) {
-    $meta = $config.release.artifacts.$kind
+    $meta = $config.release.versions[0].artifacts.$kind
     $file = Get-Item -LiteralPath (Join-Path $artifactBase "dist/$kind/$($meta.fileName)")
     $checksum = Get-Item -LiteralPath "$($file.FullName).sha256"
     $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -75,7 +75,7 @@ Write-Host 'Staging reviewed project files (ignored build output and secrets are
 Invoke-Checked git @('add','-A')
 Invoke-Checked git @('diff','--cached','--stat')
 & git diff --cached --quiet
-if ($LASTEXITCODE -eq 1) { Invoke-Checked git @('commit','-m','release: prepare Zhiya v1.0.0') }
+if ($LASTEXITCODE -eq 1) { Invoke-Checked git @('commit','-m',"release: prepare Zhiya $tag") }
 elseif ($LASTEXITCODE -ne 0) { throw 'Unable to inspect staged changes.' }
 Invoke-Checked git @('push','-u','origin',$branch)
 $remoteRepo = Read-GhJson "repos/$repo"
@@ -85,8 +85,8 @@ if ($remoteRepo.default_branch -ne $branch) { Invoke-Checked gh @('repo','edit',
 $release = @(Read-GhJson "repos/$repo/releases?per_page=100" | Where-Object tag_name -eq $tag) | Select-Object -First 1
 if ($null -eq $release) {
     $commit = (Invoke-Checked git @('rev-parse','HEAD') | Select-Object -First 1).Trim()
-    $notes = Join-Path $PSScriptRoot 'RELEASE_NOTES_v1.0.0.md'
-    $args = @('release','create',$tag,'--repo',$repo,'--target',$commit,'--title','看山桌宠 · 知芽 v1.0.0','--notes-file',$notes,'--draft','--prerelease')
+    $notes = Join-Path $PSScriptRoot "RELEASE_NOTES_$tag.md"
+    $args = @('release','create',$tag,'--repo',$repo,'--target',$commit,'--title',"看山桌宠 · 知芽 $tag",'--notes-file',$notes,'--draft','--prerelease')
     Write-Host 'Creating the draft and uploading four release files (this may take several minutes)...'
     Invoke-Checked gh ($args + @($assets | ForEach-Object { $_.File.FullName }))
     $release = @(Read-GhJson "repos/$repo/releases?per_page=100" | Where-Object tag_name -eq $tag) | Select-Object -First 1
@@ -125,8 +125,8 @@ Assert-ReleaseAssets $live -RequirePublishedUrl
 foreach ($entry in $assets) {
     if ($entry.Kind -ne 'checksum') {
         $asset = $live.assets | Where-Object name -ceq $entry.File.Name
-        $config.release.artifacts.($entry.Kind).downloadUrl = $asset.browser_download_url
-        $config.release.artifacts.($entry.Kind).status = 'published'
+        $config.release.versions[0].artifacts.($entry.Kind).downloadUrl = $asset.browser_download_url
+        $config.release.versions[0].artifacts.($entry.Kind).status = 'published'
     }
 }
 Write-Host 'Public release and final download URLs verified.'
@@ -137,7 +137,7 @@ $js = "window.KANSHAN_SITE_CONFIG = $($config | ConvertTo-Json -Depth 10);`n"
 Invoke-Checked node @('website/tests/check_app.cjs')
 Invoke-Checked git @('add','--','website/site-config.js')
 & git diff --cached --quiet
-if ($LASTEXITCODE -eq 1) { Invoke-Checked git @('commit','-m','release: enable verified v1.0.0 downloads') }
+if ($LASTEXITCODE -eq 1) { Invoke-Checked git @('commit','-m',"release: enable verified $tag downloads") }
 elseif ($LASTEXITCODE -ne 0) { throw 'Unable to inspect website config changes.' }
 Invoke-Checked git @('push','origin',$branch)
 

@@ -49,16 +49,15 @@ vm.runInNewContext(fs.readFileSync(path.join(root,'site-config.js'),'utf8'),actu
 const configured = actualConfigContext.window.KANSHAN_SITE_CONFIG;
 const current = setup(configured);
 assert.equal(current.groups['[data-repo-link]'][0].href, 'https://github.com/killerfirst/zhizhu_kanshan_pet');
-for (const kind of ['portable','installer']) {
-  const published = configured.release.artifacts[kind].status === 'published';
-  assert.equal(current.elements[`${kind}-download`].hidden,!published);
-  assert.equal(current.elements[`${kind}-status`].textContent,published?'可下载':'已打包 · 待发布');
-}
-assert.match(current.elements['portable-meta'].textContent,/198\.35 MiB/);
-assert.equal(current.elements['portable-checksum'].hidden,false);
-assert.match(current.elements['installer-meta'].textContent,/KanshanPet-v1\.0\.0-Windows-x64-Setup\.exe · 174\.70 MiB/);
-assert.equal(current.elements['installer-checksum'].hidden,false);
-assert.equal(current.elements['installer-digest'].textContent,'28ec663a4b6bbb6c19cd6a77fe0bcc0be13e62de51f3c2869b4d4c18c0c71a01');
+const configuredHtml = current.elements['release-list'].innerHTML;
+assert.match(configuredHtml, /最新版本 · v1\.1\.0 · Windows x64/);
+assert.match(configuredHtml, /建议使用最新版本。/);
+assert.match(configuredHtml, /KanShanPet-v1\.1\.0-windows-x64-Portable\.zip · 198\.40 MiB/);
+assert.match(configuredHtml, /KanshanPet-v1\.1\.0-Windows-x64-Setup\.exe · 174\.72 MiB/);
+assert.match(configuredHtml, /b8853a392f29cca75d7438f6b50728fafac2de5381317aa62af6b9f426fe7b65/);
+assert.match(configuredHtml, /v1\.0\.0 · Windows x64/);
+assert.match(configuredHtml, /releases\/download\/v1\.0\.0\//);
+assert.match(current.groups['[data-release-status]'][0].textContent, /v1\.1\.0/);
 const {elements:e,stages,outfits} = current;
 assert.match(e['hero-pet'].getAttribute('src'),/pixel\.gif$/);
 e['hero-pet-button'].fire('click'); assert.match(e['hero-pet'].getAttribute('src'),/heart\.gif$/);
@@ -77,20 +76,17 @@ assert.match(setup({},'',true).elements['hero-pet'].getAttribute('src'),/\.png$/
 const testRepo = 'https://github.com/test-owner/test-repo'; // local mock, never published
 const fixture = {status:'published',fileName:'test.zip',downloadUrl:testRepo+'/releases/download/v-test/test.zip',sizeBytes:1234,sizeLabel:'test size',sha256:'a'.repeat(64),mirrorUrl:'https://example.invalid/test'};
 const installer = {...fixture,fileName:'setup.exe',downloadUrl:testRepo+'/releases/download/v-test/setup.exe',mirrorUrl:''};
-const makeRelease = (portable, installer) => ({release:{version:'v-test',artifacts:{portable,installer}}});
+const makeRelease = (portable, installer) => ({release:{versions:[{version:'v-test',latest:true,artifacts:{portable,installer}}]}});
+const downloadCount = (html) => (html.match(/pixel-button primary" href="/g) || []).length;
 const ready=setup(makeRelease(fixture,installer),testRepo);
-assert.equal(ready.elements['portable-download'].hidden,false);
-assert.equal(ready.elements['portable-download'].href,fixture.downloadUrl);
-assert.equal(ready.elements['portable-mirror'].hidden,false);
-assert.equal(ready.elements['installer-download'].hidden,false);
-assert.equal(ready.elements['installer-download'].href,installer.downloadUrl);
-assert.equal(ready.elements['installer-mirror'].hidden,true);
+const readyHtml = ready.elements['release-list'].innerHTML;
+assert.equal(downloadCount(readyHtml), 2);
+assert.match(readyHtml, /国内备用下载/);
 assert.equal(ready.groups['[data-download-cta]'][0].href,'#download');
 assert.equal(ready.groups['[data-repo-link]'][0].href,testRepo);
 const portableOnly=setup(makeRelease(fixture,{status:'pending'}),testRepo);
-assert.equal(portableOnly.elements['portable-download'].hidden,false);
-assert.equal(portableOnly.elements['installer-download'].hidden,true);
+assert.equal(downloadCount(portableOnly.elements['release-list'].innerHTML), 1);
 for(const asset of [{...fixture,status:'prepared'},{...fixture,status:'pending'},{...fixture,downloadUrl:'https://example.invalid/file.zip'},{...fixture,downloadUrl:testRepo+'/releases/download/other/test.zip'},{...fixture,sha256:''},{...fixture,sizeLabel:''},{...fixture,sizeBytes:0},{...fixture,fileName:'test.exe'}]) {
-  assert.equal(setup(makeRelease(asset,installer),testRepo).elements['portable-download'].hidden,true);
+  assert.equal(downloadCount(setup(makeRelease(asset,installer),testRepo).elements['release-list'].innerHTML), 1);
 }
 console.log('PASS: motion, click, outfit, 6-stage loop, feeding click/drop, repository config, portable and installer release gates and invalid cases');

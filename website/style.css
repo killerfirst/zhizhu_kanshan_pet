@@ -192,6 +192,8 @@ section[id]{scroll-margin-top:22px}
 .release-box{background:#f8eacb;border:1px dashed #ad8856;margin-top:23px;padding:18px;display:flex;align-items:flex-start;flex-direction:column;gap:9px}
 .release-box strong{font-size:17px}
 .release-box p{color:var(--muted);font-size:13px;line-height:1.7}
+.release-box .release-reminder{color:var(--rust);font-weight:800;font-size:14px}
+#release-list .release-box + .release-box{border-top:3px solid var(--edge)}
 .release-box .pixel-button{margin-block:5px}
 .release-asset{width:100%;min-width:0;padding:13px 0 7px;border-top:1px solid #cbb28b;display:flex;flex-direction:column;align-items:flex-start;gap:7px}
 .release-asset-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%}

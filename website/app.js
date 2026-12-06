@@ -139,6 +139,59 @@
     } catch { return null; }
   }
 
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (ch) => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+    ));
+  }
+
+  const ARTIFACT_TYPES = [
+    { id: "portable", name: "便携版", ext: "zip", description: "无需安装，完整解压后即可启动。" },
+    { id: "installer", name: "安装器版", ext: "exe", description: "通过安装向导完成安装，适合日常使用。" },
+  ];
+
+  function assetState(asset, version, ext, repoRoot) {
+    const validName = typeof asset.fileName === "string" &&
+      new RegExp("^[A-Za-z0-9][A-Za-z0-9._-]*\\." + ext + "$", "i").test(asset.fileName);
+    const validMetadata = version && validName && Number.isSafeInteger(asset.sizeBytes) && asset.sizeBytes > 0 &&
+      typeof asset.sizeLabel === "string" && asset.sizeLabel.trim() &&
+      typeof asset.sha256 === "string" && /^[a-fA-F0-9]{64}$/.test(asset.sha256);
+    const prepared = Boolean(validMetadata && ["prepared", "published"].includes(asset.status));
+    const url = validHttps(asset.downloadUrl);
+    const expected = prepared && repoRoot ? `${repoRoot}/releases/download/${version}/${asset.fileName}` : "";
+    const published = Boolean(prepared && asset.status === "published" && url && expected && url.href === expected);
+    return { prepared, published, url: published ? url : null };
+  }
+
+  function renderArtifact(rel, type, repoRoot) {
+    const version = typeof rel.version === "string" && /^[\w.-]+$/.test(rel.version) ? rel.version : "";
+    const asset = rel.artifacts?.[type.id] || {};
+    const { prepared, published, url } = assetState(asset, version, type.ext, repoRoot);
+    const status = published ? "published" : prepared ? "prepared" : "pending";
+    const statusText = published ? "可下载" : prepared ? "已打包 · 待发布" : "准备中";
+    let html = `<article class="release-asset"><div class="release-asset-heading"><h3>${escapeHtml(type.name)} · ${type.ext.toUpperCase()}</h3><span class="release-status" data-state="${status}">${statusText}</span></div><p>${escapeHtml(type.description)}</p>`;
+    if (prepared) {
+      html += `<p class="release-file">${escapeHtml(asset.fileName)} · ${escapeHtml(asset.sizeLabel)}</p><details class="release-checksum"><summary>查看 SHA256 校验值</summary><code>${escapeHtml(String(asset.sha256).toLowerCase())}</code></details>`;
+      if (published) {
+        html += `<a class="pixel-button primary" href="${escapeHtml(url.href)}">下载${escapeHtml(type.name)} ${type.ext.toUpperCase()} <span aria-hidden="true">↓</span></a>`;
+        const mirror = validHttps(asset.mirrorUrl);
+        if (mirror) html += `<a class="text-link" href="${escapeHtml(mirror.href)}">国内备用下载 ↗</a>`;
+      }
+    } else {
+      html += `<button class="pixel-button pending" type="button" disabled>准备中</button>`;
+    }
+    return html + `</article>`;
+  }
+
+  function renderRelease(rel, repoRoot) {
+    const version = typeof rel.version === "string" && /^[\w.-]+$/.test(rel.version) ? rel.version : "";
+    const title = (rel.latest ? "最新版本 · " : "") + (version ? version + " · Windows x64" : "发行包");
+    let html = `<div class="release-box"><strong>${escapeHtml(title)}</strong>`;
+    if (rel.latest) html += `<p class="release-reminder">建议使用最新版本。</p>`;
+    html += ARTIFACT_TYPES.map((type) => renderArtifact(rel, type, repoRoot)).join("") + `</div>`;
+    return html;
+  }
+
   function setupRelease() {
     const config = window.KANSHAN_SITE_CONFIG || {};
     const repo = validHttps(config.repositoryUrl || window.KANSHAN_REPOSITORY);
@@ -149,57 +202,22 @@
       document.querySelectorAll("[data-releases-link]").forEach((link) => { link.href = repoRoot + "/releases"; link.hidden = false; });
       get("repository-pending").hidden = true;
     }
-    const release = config.release || {};
-    const version = typeof release.version === "string" && /^[\w.-]+$/.test(release.version) ? release.version : "";
-    const artifactTypes = [
-      { id: "portable", name: "便携版", ext: "zip" },
-      { id: "installer", name: "安装器版", ext: "exe" },
-    ];
-    const states = [];
-    for (const { id, name, ext } of artifactTypes) {
-      const asset = release.artifacts?.[id] || {};
-      const validName = typeof asset.fileName === "string" &&
-        new RegExp("^[A-Za-z0-9][A-Za-z0-9._-]*\\." + ext + "$", "i").test(asset.fileName);
-      const validMetadata = version && validName && Number.isSafeInteger(asset.sizeBytes) && asset.sizeBytes > 0 &&
-        typeof asset.sizeLabel === "string" && asset.sizeLabel.trim() &&
-        typeof asset.sha256 === "string" && /^[a-fA-F0-9]{64}$/.test(asset.sha256);
-      const prepared = Boolean(validMetadata && ["prepared", "published"].includes(asset.status));
-      const url = validHttps(asset.downloadUrl);
-      const expected = prepared && repoRoot ? `${repoRoot}/releases/download/${version}/${asset.fileName}` : "";
-      const published = Boolean(prepared && asset.status === "published" && url && expected && url.href === expected);
-      const state = published ? "published" : prepared ? "prepared" : "pending";
-      const status = get(`${id}-status`);
-      status.dataset.state = state;
-      status.textContent = published ? "可下载" : prepared ? "已打包 · 待发布" : "准备中";
-      states.push({ name, state });
-      get(`${id}-pending`).textContent = prepared ? "待发布" : "准备中";
-      if (!prepared) continue;
-      const meta = get(`${id}-meta`);
-      meta.textContent = `${asset.fileName} · ${asset.sizeLabel}`;
-      meta.hidden = false;
-      get(`${id}-digest`).textContent = asset.sha256.toLowerCase();
-      get(`${id}-checksum`).hidden = false;
-      if (published) {
-        const download = get(`${id}-download`);
-        download.href = url.href;
-        download.hidden = false;
-        get(`${id}-pending`).hidden = true;
-        const mirror = validHttps(asset.mirrorUrl);
-        if (mirror) {
-          get(`${id}-mirror`).href = mirror.href;
-          get(`${id}-mirror`).hidden = false;
-        }
-      }
+    const versions = Array.isArray(config.release?.versions) ? config.release.versions : [];
+    const list = get("release-list");
+    if (list) list.innerHTML = versions.map((rel) => renderRelease(rel, repoRoot)).join("");
+    const latest = versions.find((rel) => rel.latest) || versions[0];
+    if (!latest) return;
+    const version = typeof latest.version === "string" && /^[\w.-]+$/.test(latest.version) ? latest.version : "";
+    const summaries = [];
+    let available = 0;
+    for (const type of ARTIFACT_TYPES) {
+      const { prepared, published } = assetState(latest.artifacts?.[type.id] || {}, version, type.ext, repoRoot);
+      if (published) available += 1;
+      summaries.push(type.name + (published ? "可下载" : prepared ? "已打包，待发布" : "准备中"));
     }
-    if (version) get("release-title").textContent = version + " · Windows x64";
-    const available = states.filter(({ state }) => state === "published");
-    const prepared = states.filter(({ state }) => state !== "pending");
-    const summary = states.map(({ name, state }) => name + (state === "published" ? "可下载" : state === "prepared" ? "已打包，待发布" : "准备中")).join("；");
-    if (prepared.length) {
-      get("release-detail").textContent = summary + "。";
-      document.querySelectorAll("[data-release-status]").forEach((label) => { label.textContent = version + " · " + summary; });
-    }
-    if (available.length) {
+    const summary = summaries.join("；");
+    document.querySelectorAll("[data-release-status]").forEach((label) => { label.textContent = version + " · " + summary; });
+    if (available) {
       document.querySelectorAll("[data-download-cta]").forEach((link) => { link.href = "#download"; });
       document.querySelectorAll("[data-cta-label]").forEach((label) => { label.textContent = "选择 Windows 版"; });
     }
