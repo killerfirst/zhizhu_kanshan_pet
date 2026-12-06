@@ -15,7 +15,7 @@
 
 <img src="docs/reports/assets/readme/overview.webp" alt="看山桌宠主菜单、像素看山与知识成长展示" width="900" />
 
-[核心特性](#核心特性) · [快速开始](#快速开始) · [系统架构](#系统架构) · [开发文档](#开发文档)
+[核心特性](#核心特性) · [快速开始](#快速开始) · [发行下载](https://github.com/killerfirst/zhizhu_kanshan_pet/releases) · [系统架构](#系统架构) · [开发文档](#开发文档)
 
 </div>
 

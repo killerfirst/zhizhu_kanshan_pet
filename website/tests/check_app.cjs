@@ -46,13 +46,16 @@ function setup(config = {}, repo = '', reduce = false) {
 
 const actualConfigContext = {window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(root,'site-config.js'),'utf8'),actualConfigContext);
-const current = setup(actualConfigContext.window.KANSHAN_SITE_CONFIG);
-assert.equal(current.elements['portable-download'].hidden,true);
-assert.equal(current.elements['installer-download'].hidden,true);
-assert.equal(current.elements['portable-status'].textContent,'已打包 · 待发布');
+const configured = actualConfigContext.window.KANSHAN_SITE_CONFIG;
+const current = setup(configured);
+assert.equal(current.groups['[data-repo-link]'][0].href, 'https://github.com/killerfirst/zhizhu_kanshan_pet');
+for (const kind of ['portable','installer']) {
+  const published = configured.release.artifacts[kind].status === 'published';
+  assert.equal(current.elements[`${kind}-download`].hidden,!published);
+  assert.equal(current.elements[`${kind}-status`].textContent,published?'可下载':'已打包 · 待发布');
+}
 assert.match(current.elements['portable-meta'].textContent,/198\.35 MiB/);
 assert.equal(current.elements['portable-checksum'].hidden,false);
-assert.equal(current.elements['installer-status'].textContent,'已打包 · 待发布');
 assert.match(current.elements['installer-meta'].textContent,/KanshanPet-v1\.0\.0-Windows-x64-Setup\.exe · 174\.70 MiB/);
 assert.equal(current.elements['installer-checksum'].hidden,false);
 assert.equal(current.elements['installer-digest'].textContent,'28ec663a4b6bbb6c19cd6a77fe0bcc0be13e62de51f3c2869b4d4c18c0c71a01');

@@ -1,7 +1,6 @@
-// Set a real repository URL here only if local preview needs it.
-// GitHub Pages supplies the repository automatically at deployment.
+// Verified repository; release links are enabled only after asset upload.
 window.KANSHAN_SITE_CONFIG = {
-  repositoryUrl: "",
+  repositoryUrl: "https://github.com/killerfirst/zhizhu_kanshan_pet",
   release: {
     version: "v1.0.0",
     artifacts: {
