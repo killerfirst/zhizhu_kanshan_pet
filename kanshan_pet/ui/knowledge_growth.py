@@ -1,11 +1,38 @@
 """Compact pixel-style growth summary backed only by saved notes."""
 
 from datetime import datetime
+from html import escape
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout
 
 from .desktop_theme import EDGE, HONEY, PAPER, PixelButton
+
+
+class _TopicLabel(QLabel):
+    """Keep the growth summary compact, with the complete topic in a tooltip."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._full_text = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def setText(self, text):
+        self._full_text = text
+        self.setToolTip(f"<qt>{escape(text)}</qt>")
+        self._elide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self):
+        super().setText(
+            self.fontMetrics().elidedText(
+                self._full_text, Qt.TextElideMode.ElideRight, max(1, self.contentsRect().width())
+            )
+        )
 
 
 class KnowledgeGrowth(QFrame):
@@ -41,10 +68,9 @@ class KnowledgeGrowth(QFrame):
             stats.addWidget(QLabel(label, self))
         stats.addStretch(1)
         layout.addLayout(stats)
-        self.latest = QLabel("正在读取本地笔记…", self)
-        self.latest.setTextFormat(Qt.TextFormat.PlainText)
+        self.latest = _TopicLabel(self)
+        self.latest.setText("正在读取本地笔记…")
         self.latest.setProperty("role", "muted")
-        self.latest.setWordWrap(True)
         layout.addWidget(self.latest)
         self._notes = None
         self.recall_button.setEnabled(False)
@@ -75,7 +101,7 @@ class KnowledgeGrowth(QFrame):
         self.latest.setText(
             f"最近学习：{self._notes[0].title}"
             if self._notes
-            else "还没有学过知识，拖动饼干投喂看山吧！"
+            else "还没有学过知识，拖动饼干填满书架吧！"
         )
         self.recall_button.setEnabled(bool(self._notes))
 
@@ -83,5 +109,5 @@ class KnowledgeGrowth(QFrame):
         self._notes = None
         self.total.setText("—")
         self.today.setText("—")
-        self.latest.setText("笔记读取失败，重新打开知识笔记可重试。")
+        self.latest.setText("笔记读取失败，打开知识书架可重试。")
         self.recall_button.setEnabled(False)

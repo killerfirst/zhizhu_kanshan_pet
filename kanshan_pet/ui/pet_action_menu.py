@@ -62,7 +62,7 @@ class PetActionMenu(QWidget):
         self._buttons_by_label = {}
         labels = ["截图识别", "打开主窗口"]
         if notes_available:
-            labels.append("知识笔记")
+            labels.append("知识书架")
         for label in labels:
             button = QPushButton(_action_icon(label), label, self)
             button.setIconSize(QSize(16, 16))

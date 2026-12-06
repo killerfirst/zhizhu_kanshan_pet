@@ -264,7 +264,7 @@ def test_learning_story(qt_app, tmp_path, monkeypatch):
         assert "条件概率" in main.growth.latest.text()
         inspect_native(main, "home-growth")
         main.growth.recall_button.click()
-        until(lambda: main.notes.notes.count() == 1)
+        until(lambda: main.notes.shelf.model().rowCount() == 1)
         until(lambda: main.notes.status.text().startswith("共 "))
         assert main._pages.currentIndex() == 4
         assert main.notes.growth.total.text() == "1"

@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from typing import BinaryIO, TextIO
 
+from kanshan_pet.infrastructure.runtime_paths import packaged_model_parameters
 from kanshan_pet.ocr.protocol import (
     MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
@@ -29,6 +30,7 @@ def _load_engine():
         "Global.text_score": 0.0,
         "EngineConfig.onnxruntime.use_cuda": False,
         "EngineConfig.onnxruntime.use_dml": False,
+        **packaged_model_parameters(),
     }
     return RapidOCR(params=params)
 

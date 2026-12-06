@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import threading
 from concurrent.futures import Future
 from urllib.parse import urlsplit
@@ -15,6 +14,7 @@ from PySide6.QtCore import QObject, Signal
 
 from kanshan_pet.domain.question import Answer, KnowledgeError, QuestionContext
 from kanshan_pet.domain.task import TaskId
+from kanshan_pet.infrastructure.runtime_paths import knowledge_base_url
 
 MAX_RESPONSE_BYTES = 1024 * 1024
 DEFAULT_RESPONSE_TIMEOUT_SECONDS = 305.0
@@ -50,9 +50,14 @@ class KnowledgeClient(QObject):
         response_timeout_seconds: float = DEFAULT_RESPONSE_TIMEOUT_SECONDS,
     ) -> None:
         super().__init__(parent)
-        configured_url = base_url or os.getenv("KNOWLEDGE_API_BASE_URL", "http://127.0.0.1:8000")
-        self._base_url = configured_url.rstrip("/")
-        parsed_url = urlsplit(self._base_url)
+        self._configuration_error = False
+        try:
+            self._base_url = knowledge_base_url(base_url)
+            parsed_url = urlsplit(self._base_url)
+        except ValueError:
+            self._configuration_error = True
+            self._base_url = ""
+            parsed_url = urlsplit("")
         self._trust_env = not (
             parsed_url.scheme == "http" and parsed_url.hostname in {"127.0.0.1", "localhost", "::1"}
         )
@@ -133,6 +138,12 @@ class KnowledgeClient(QObject):
             )
 
     async def _perform_request(self, context: QuestionContext, task_id: TaskId) -> None:
+        if self._configuration_error:
+            self.failed.emit(
+                str(task_id),
+                KnowledgeClientError("invalid_service_config", "知识服务地址配置无效。", False),
+            )
+            return
         client = self._client
         if client is None:
             self.failed.emit(

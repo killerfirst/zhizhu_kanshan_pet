@@ -1044,7 +1044,7 @@ class PetWindow(QWidget):
             self.begin_desktop_capture()
         elif action == "打开主窗口":
             self.open_main_window()
-        elif action == "知识笔记":
+        elif action == "知识书架":
             self.open_main_window()
             if self._main_window is not None:
                 self._main_window.show_page(4)

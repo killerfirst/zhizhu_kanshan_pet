@@ -8,6 +8,7 @@ import httpx
 from kanshan_pet.domain.intent_advice import Intent, compose_question_text
 from kanshan_pet.domain.question import QuestionContext
 from kanshan_pet.infrastructure import knowledge_client as knowledge_module
+from kanshan_pet.infrastructure import runtime_paths
 from kanshan_pet.infrastructure.knowledge_client import KnowledgeClient
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QSignalSpy
@@ -65,6 +66,39 @@ def test_knowledge_client_posts_only_confirmed_question_and_task_id(qt_app):
     assert failures.count() == 0
     assert answers.at(0)[0] == str(context.source_task_id)
     assert answers.at(0)[1].text == "valid answer"
+
+
+def test_knowledge_client_reads_portable_config_and_rejects_invalid_config(
+    qt_app, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(runtime_paths, "distribution_root", lambda: tmp_path)
+    monkeypatch.delenv("KNOWLEDGE_API_BASE_URL", raising=False)
+    config = tmp_path / "knowledge_service.json"
+    config.write_text('{"base_url":"https://knowledge.example.test"}', encoding="utf-8")
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(
+            200, json={"request_id": json.loads(request.content)["request_id"], "answer": "ok"}
+        )
+
+    transport = httpx.MockTransport(handler)
+    client = KnowledgeClient(transport=transport)
+    answers = QSignalSpy(client.answer_ready)
+    assert client.ask(_context())
+    assert _wait(answers, client.answer_ready)
+    _finish(client, QSignalSpy(client.closed))
+    assert calls == ["https://knowledge.example.test/v1/answers"]
+
+    config.write_text("invalid", encoding="utf-8")
+    client = KnowledgeClient(transport=transport)
+    failures = QSignalSpy(client.failed)
+    assert client.ask(_context())
+    assert _wait(failures, client.failed)
+    _finish(client, QSignalSpy(client.closed))
+    assert failures.at(0)[1].code == "invalid_service_config"
+    assert len(calls) == 1
 
 
 def test_composed_review_keeps_v1_text_only_payload(qt_app):

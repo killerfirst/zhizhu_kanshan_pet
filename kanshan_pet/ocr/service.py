@@ -22,6 +22,7 @@ from PySide6.QtCore import (
 
 from kanshan_pet.application.ports import ImageFrame
 from kanshan_pet.domain.question import OCRResult
+from kanshan_pet.infrastructure.runtime_paths import worker_command
 from kanshan_pet.ocr.protocol import (
     MAX_MESSAGE_BYTES,
     ProtocolError,
@@ -58,8 +59,9 @@ class OCRService(QObject):
         shutdown_timeout_ms: int = 1500,
     ) -> None:
         super().__init__(parent)
-        self._program = worker_program or sys.executable
-        self._args = worker_args or ["-m", "kanshan_pet.ocr.worker_main"]
+        default_program, default_args = worker_command()
+        self._program = worker_program or default_program
+        self._args = default_args if worker_args is None else worker_args
         self._startup_timeout_ms = startup_timeout_ms
         self._request_timeout_ms = request_timeout_ms
         self._shutdown_timeout_ms = shutdown_timeout_ms

@@ -79,7 +79,7 @@ class MainWindow(QWidget):
         feeding = getattr(getattr(pet, "_app_controller", None), "feeding_controller", None)
         pages = ["首页", "截图历史", "桌宠装扮", "待机设置"]
         if feeding is not None:
-            pages.append("知识笔记")
+            pages.append("知识书架")
         for index, label in enumerate(pages):
             button = QPushButton(label, sidebar)
             button.setCheckable(True)
@@ -149,7 +149,7 @@ class MainWindow(QWidget):
         home.addStretch(4)
         self.growth = None
         if feeding is not None:
-            self.growth = KnowledgeGrowth(self, action="查看笔记")
+            self.growth = KnowledgeGrowth(self, action="查看书架")
             self.growth.recall_requested.connect(lambda: self.show_page(4))
             home.addWidget(self.growth)
         self.conversation_status = QLabel(self)
@@ -180,7 +180,7 @@ class MainWindow(QWidget):
         self._add_settings_page("待机设置", self.idle_picker)
         self.notes = None
         if feeding is not None:
-            notes = self._page("知识笔记")
+            notes = self._page("看山的知识书架")
             self.notes = KnowledgeNotesPage(history, feeding, self)
             notes.addWidget(self.notes, 1)
             self.notes.notes_loaded.connect(self.growth.set_notes)

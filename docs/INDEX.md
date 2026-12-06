@@ -27,6 +27,8 @@
 | [reports/windows-desktop-experience.md](reports/windows-desktop-experience.md) | 04.4–04.6 Windows 联合走查、装扮来源及验收边界 | 体验主窗口、截图快捷键、历史缩略图与新装扮时 |
 | [reports/phase05-history-and-feeding.md](reports/phase05-history-and-feeding.md) | 05.1–05.5 追问、历史、投喂及动画重制验证与用户验收结论 | 验收 Phase 05 或核对旧库升级和数据规则时 |
 | [reports/phase06-knowledge-growth.md](reports/phase06-knowledge-growth.md) | 06.2a 记忆回流、即时投喂、真实成长计数及验证边界 | 人工验收知识成长闭环时 |
+| [reports/phase06-knowledge-bookshelf.md](reports/phase06-knowledge-bookshelf.md) | 06.2b 像素书架、原生窗口截图、验证结果与验收步骤 | 人工验收知识书架时 |
+| [reports/phase06-windows-packaging.md](reports/phase06-windows-packaging.md) | 06.4 便携版构建、地址配置、试包证据及阻塞 | 构建 Windows 客户端或复验打包时 |
 | `../.scratch/preference/SPEC.md` | 已批准的 04.3 待机与偏好需求、非目标及验收标准 | 审查 04.3 范围时 |
 | `../.scratch/preference/REUSE.md` | 已批准的 04.3 开源源码研究、差异与复用分类 | 核查复用边界时 |
 | `../.scratch/preference/PLAN.md` | 已批准的 04.3 测试先行实施顺序和接口 | 核对实施与验证时 |
